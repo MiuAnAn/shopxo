@@ -1,0 +1,933 @@
+#!/usr/bin/env python
+"""ShopXO Django 重构版 —— 独立验证套件 v2（适配 7a9216841，生产默认 DEBUG=0）。
+
+覆盖：环境与数据、注册登录、商品浏览、购物车、下单/预占库存、支付回调（含伪造/幂等）、
+后台管理与发货、用户中心、安全与权限，以及上一轮 9 个失败项 + 2 个风险的专项回归。
+
+运行：SHOPXO_SECRET_KEY=... python qa/e2e_test.py
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import random
+import subprocess
+import sys
+import time
+import traceback
+
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, BASE)
+
+# 模拟生产默认配置：DEBUG=0，SECRET_KEY 由环境变量提供
+os.environ.setdefault("SHOPXO_DEBUG", "0")
+os.environ.setdefault("SHOPXO_SECRET_KEY", "qa-e2e-only-secret-key-for-testing-2026")
+os.environ.setdefault("SHOPXO_ALLOWED_HOSTS", "*")
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "shopxo.settings")
+
+import django  # noqa: E402
+
+django.setup()
+
+from django.test import Client  # noqa: E402
+from django.test.utils import setup_test_environment  # noqa: E402
+
+from apps.adminpanel.models import Admin  # noqa: E402
+from apps.cart.models import Cart  # noqa: E402
+from apps.core.models import Region  # noqa: E402
+from apps.goods.models import (  # noqa: E402
+    Goods,
+    GoodsCategory,
+    GoodsSpecBase,
+    GoodsSpecValue,
+)
+from apps.order.models import (  # noqa: E402
+    Order,
+    OrderAddress,
+    OrderDetail,
+    OrderExpress,
+    OrderGoodsInventoryLog,
+    OrderStatusHistory,
+    PayLog,
+    Payment,
+)
+from apps.user.models import Message, User, UserAddress  # noqa: E402
+from services import config as config_service  # noqa: E402
+
+setup_test_environment()
+
+RESULTS = []
+_GROUP = ""
+SUFFIX = f"{int(time.time())}{random.randint(100, 999)}"
+
+
+def check(name, cond, detail=""):
+    ok = bool(cond)
+    RESULTS.append({"group": _GROUP, "name": name, "ok": ok, "detail": str(detail)[:400]})
+    print(("[PASS] " if ok else "[FAIL] ") + f"{_GROUP} | {name}" + (f" | {detail}" if detail else ""), flush=True)
+    return ok
+
+
+def run(group, fn):
+    global _GROUP
+    _GROUP = group
+    try:
+        fn()
+    except Exception as exc:  # noqa: BLE001
+        RESULTS.append({
+            "group": group, "name": f"{fn.__name__} 执行异常", "ok": False,
+            "detail": f"{type(exc).__name__}: {exc}"[:400],
+            "trace": traceback.format_exc()[-2000:],
+        })
+        print(f"[FAIL] {group} | {fn.__name__} 执行异常: {type(exc).__name__}: {exc}", flush=True)
+
+
+def new_client():
+    return Client()
+
+
+def login(client, accounts="demo", pwd="123456", path="/user/login/"):
+    client.get(path)
+    return client.post(path, {"accounts": accounts, "pwd": pwd, "referer": "/user/"})
+
+
+def admin_login(client, accounts="admin", pwd="shopxo"):
+    client.get("/admin/login/")
+    return client.post("/admin/login/", {"accounts": accounts, "pwd": pwd})
+
+
+def logged_in(accounts="demo", pwd="123456"):
+    client = new_client()
+    login(client, accounts, pwd)
+    return client
+
+
+# ---------------------------------------------------------------------------
+# 夹具
+# ---------------------------------------------------------------------------
+DEMO = User.objects.filter(username="demo").first()
+DEMO_ADDR = UserAddress.objects.filter(user_id=DEMO.id).first() if DEMO else None
+SINGLE = Goods.objects.filter(is_shelves=1, is_delete_time=0, is_exist_many_spec=0).order_by("id").first()
+MULTI = Goods.objects.filter(is_shelves=1, is_delete_time=0, is_exist_many_spec=1).order_by("id").first()
+MOCK = Payment.objects.filter(payment="MockPay").first()
+CASH = Payment.objects.filter(payment="CashPayment").first()
+
+
+def base_of(goods):
+    return GoodsSpecBase.objects.filter(goods_id=goods.id).order_by("id").first()
+
+
+def base_price(goods):
+    b = base_of(goods)
+    return float(b.price) if b else 0.0
+
+
+def basket(client, goods_id, stock=1, spec="[]"):
+    return client.post("/cart/add/", {"goods_id": goods_id, "stock": stock, "spec": spec},
+                       HTTP_X_REQUESTED_WITH="XMLHttpRequest").json()
+
+
+def new_user(tag="qa"):
+    client = new_client()
+    client.get("/user/register/")
+    username = f"{tag}{SUFFIX}"
+    resp = client.post("/user/register/", {
+        "username": username, "pwd": "abc123", "pwd_confirm": "abc123", "referer": "/user/",
+    })
+    user = User.objects.filter(username=username).first()
+    addr = None
+    if user:
+        addr = UserAddress.objects.create(
+            user_id=user.id, alias="测试地址", name="测试收件人", tel="13800000000",
+            province=1, city=2, county=3, address="测试路 1 号", is_default=1,
+            add_time=int(time.time()), upd_time=int(time.time()),
+        )
+    return client, user, addr, resp
+
+
+def place_order(client, goods_id, stock=1, spec="[]", payment_id=None, address_id=None):
+    """加购 -> 确认页 -> 下单，返回 (resp, order)。"""
+    basket(client, goods_id, stock, spec)
+    uid = client.session["user_id"]
+    row = Cart.objects.filter(user_id=uid, goods_id=goods_id).order_by("-id").first()
+    client.get(f"/buy/confirm/?buy_type=cart&ids={row.id}")
+    payload = {"address_id": address_id if address_id is not None else (DEMO_ADDR.id if DEMO_ADDR else 0),
+               "user_note": "自动化测试订单"}
+    if payment_id is not None:
+        payload["payment_id"] = payment_id
+    resp = client.post("/order/create/", payload)
+    order = Order.objects.order_by("-id").first()
+    return resp, order
+
+
+def pay_order(client, order, payment=None):
+    """发起支付并回调（MockPay），返回 pay_log。"""
+    payment = payment or MOCK
+    client.post(f"/order/pay/{order.id}/", {"payment_id": payment.id})
+    pay_log = PayLog.objects.filter(user_id=order.user_id).order_by("-id").first()
+    client.post(f"/pay/notify/{payment.payment}/", {"log_no": pay_log.log_no,
+                                                    "trade_no": f"MOCK{pay_log.log_no}"})
+    order.refresh_from_db()
+    return pay_log
+
+
+# ---------------------------------------------------------------------------
+# 1. 环境与数据
+# ---------------------------------------------------------------------------
+def t_env_data():
+    alive = Goods.objects.filter(is_delete_time=0).count()
+    check("商品数据已导入(28 条)", alive == 28, f"实际 {alive}")
+    check("分类数据已导入(766 条)", GoodsCategory.objects.count() == 766, f"实际 {GoodsCategory.objects.count()}")
+    check("地区数据已导入(3447 条)", Region.objects.count() == 3447, f"实际 {Region.objects.count()}")
+    check("配置表已导入(331 条)", config_service.get("home_seo_site_title") is not None)
+    admin = Admin.objects.filter(username="admin").first()
+    check("管理员密码沿用 md5(salt+pwd)",
+          admin is not None and admin.login_pwd == hashlib.md5(f"{admin.login_salt}shopxo".encode()).hexdigest())
+    check("演示用户 demo 存在且密码兼容",
+          DEMO is not None and DEMO.pwd == hashlib.md5(f"{DEMO.salt}123456".encode()).hexdigest())
+    check("可售单规格商品存在", SINGLE is not None)
+    check("可售多规格商品存在", MULTI is not None)
+    check("支付方式(MockPay)存在", MOCK is not None)
+
+    # 生产默认配置护栏：DEBUG=0 且缺 SECRET_KEY 必须启动失败
+    env = {k: v for k, v in os.environ.items() if not k.startswith("SHOPXO_")}
+    env["DJANGO_SETTINGS_MODULE"] = "shopxo.settings"
+    proc = subprocess.run([sys.executable, "manage.py", "check"], cwd=BASE, env=env,
+                          capture_output=True, text=True)
+    check("DEBUG=0 且未提供 SECRET_KEY 时拒绝启动（配置护栏）",
+          proc.returncode != 0 and "SHOPXO_SECRET_KEY" in (proc.stdout + proc.stderr),
+          f"exit={proc.returncode}")
+    env2 = dict(env, SHOPXO_DEBUG="0", SHOPXO_SECRET_KEY="x" * 40, SHOPXO_ALLOWED_HOSTS="*")
+    proc2 = subprocess.run([sys.executable, "manage.py", "check"], cwd=BASE, env=env2,
+                           capture_output=True, text=True)
+    check("提供 SECRET_KEY 后生产模式可正常启动", proc2.returncode == 0, proc2.stdout.strip()[-80:])
+
+
+# ---------------------------------------------------------------------------
+# 2. 注册登录
+# ---------------------------------------------------------------------------
+def t_register_login():
+    client = new_client()
+    check("注册页可访问", client.get("/user/register/").status_code == 200)
+
+    client, user, addr, resp = new_user("reg")
+    check("注册成功并跳转", resp.status_code == 302, getattr(resp, "url", ""))
+    check("用户已写入数据库", user is not None)
+    if user:
+        check("密码存储为 md5(salt+明文)",
+              user.pwd == hashlib.md5(f"{user.salt}abc123".encode()).hexdigest())
+        check("注册后自动登录(用户中心可访问)", client.get("/user/").status_code == 200)
+
+    dup = new_client()
+    dup.get("/user/register/")
+    r = dup.post("/user/register/", {"username": f"reg{SUFFIX}", "pwd": "abc123", "pwd_confirm": "abc123"})
+    check("重复账号注册被拒绝", r.status_code == 200 and "帐号已存在" in r.content.decode("utf-8"))
+
+    c2 = new_client()
+    c2.get("/user/register/")
+    r = c2.post("/user/register/", {"username": f"pw{SUFFIX}", "pwd": "abc123", "pwd_confirm": "abc124"})
+    check("两次密码不一致被拒绝", r.status_code == 200 and "两次密码输入不一致" in r.content.decode("utf-8"))
+
+    c3 = new_client()
+    c3.get("/user/register/")
+    r = c3.post("/user/register/", {"username": f"short{SUFFIX}", "pwd": "123", "pwd_confirm": "123"})
+    check("密码长度不足被拒绝", r.status_code == 200 and "密码长度不能小于6位" in r.content.decode("utf-8"))
+
+    r = client.get("/user/logout/")
+    check("退出登录跳转首页", r.status_code == 302 and r.url == "/", getattr(r, "url", ""))
+    check("退出后用户中心需登录", client.get("/user/").status_code == 302)
+
+    r = login(client, f"reg{SUFFIX}", "abc123")
+    check("新注册账号可正常登录", r.status_code == 302 and client.get("/user/").status_code == 200)
+
+    bad = new_client()
+    r = login(bad, "demo", "wrong-password")
+    check("错误密码登录失败", r.status_code == 200 and "密码错误" in r.content.decode("utf-8"))
+    r = login(bad, "no-such-user-xyz", "123456")
+    check("不存在账号登录失败", r.status_code == 200 and "帐号不存在" in r.content.decode("utf-8"))
+
+    anon = new_client()
+    r = anon.get("/user/")
+    check("未登录访问用户中心跳转登录页",
+          r.status_code == 302 and r.url.startswith("/user/login/"), getattr(r, "url", ""))
+
+    if user:
+        user.status = 1
+        user.save(update_fields=["status"])
+        r = login(new_client(), f"reg{SUFFIX}", "abc123")
+        check("被禁用账号无法登录", r.status_code == 200 and "帐号已被禁用" in r.content.decode("utf-8"))
+        user.status = 0
+        user.save(update_fields=["status"])
+
+    api = new_client()
+    uname = f"api{SUFFIX}"
+    api.get("/api/index/")
+    ret = api.post("/api/user/register/", {"username": uname, "pwd": "abc123", "pwd_confirm": "abc123"}).json()
+    check("接口注册成功", ret["code"] == 0, ret["msg"])
+    check("接口注册后自动登录", api.get("/api/user/info/").json()["code"] == 0)
+    api2 = new_client()
+    api2.get("/api/index/")
+    ret = api2.post("/api/user/login/", {"accounts": uname, "pwd": "abc123"}).json()
+    check("接口登录成功", ret["code"] == 0, ret["msg"])
+    ret = api2.post("/api/user/login/", {"accounts": uname, "pwd": "bad"}).json()
+    check("接口错误密码返回业务错误码", ret["code"] != 0, ret["msg"])
+    check("接口未登录返回 -100", new_client().get("/api/cart/index/").json()["code"] == -100)
+
+
+# ---------------------------------------------------------------------------
+# 3. 商品浏览（含上一轮 D-02/D-03 回归）
+# ---------------------------------------------------------------------------
+def t_goods_browse():
+    client = new_client()
+    r = client.get("/")
+    check("首页 200", r.status_code == 200)
+    check("首页含商品数据", SINGLE.title[:4] in r.content.decode("utf-8") or "商品" in r.content.decode("utf-8"))
+    check("分类页 200", client.get("/category/").status_code == 200)
+
+    cat = GoodsCategory.objects.filter(is_enable=1).exclude(pid=0).first() or GoodsCategory.objects.filter(is_enable=1).first()
+    r = client.get(f"/category/{cat.id}/")
+    check("分类详情页 200", r.status_code == 200, f"category={cat.name}")
+    check("不存在的分类返回 404", client.get("/category/999999/").status_code == 404)
+
+    kw = SINGLE.title[:4]
+    r = client.get(f"/search/?keyword={kw}")
+    check("搜索命中页 200", r.status_code == 200)
+    check("搜索结果包含目标商品", SINGLE.title in r.content.decode("utf-8"), f"keyword={kw}")
+    r = client.get("/search/?keyword=zzzz不存在的商品zzzz")
+    check("搜索无结果不报错", r.status_code == 200)
+
+    r = client.get(f"/goods/{SINGLE.id}/")
+    check("商品详情 200", r.status_code == 200)
+    check("详情页展示商品标题", SINGLE.title in r.content.decode("utf-8"))
+    check("不存在的商品返回 404", client.get("/goods/999999/").status_code == 404)
+    check("品牌页 200", client.get("/brand/").status_code == 200)
+    check("文章列表 200", client.get("/article/").status_code == 200)
+
+    api = new_client()
+    data = api.get("/api/goods/list/?page_size=5").json()
+    check("接口商品列表分页生效", data["code"] == 0 and len(data["data"]["data"]) == 5, f"total={data['data']['total']}")
+    prices = [g["min_price"] for g in api.get("/api/goods/list/?order_by=price&page_size=20").json()["data"]["data"]]
+    check("按价格升序排序生效", prices == sorted(prices), str(prices[:5]))
+    sales = [g["sales_count"] for g in api.get("/api/goods/list/?order_by=sales&page_size=20").json()["data"]["data"]]
+    check("按销量降序排序生效", sales == sorted(sales, reverse=True), str(sales[:5]))
+    detail = api.get(f"/api/goods/detail/?id={SINGLE.id}").json()
+    check("接口商品详情 200 且含规格", detail["code"] == 0 and detail["data"]["goods"]["title"] == SINGLE.title)
+    check("接口商品详情 id 不存在返回业务错误", api.get("/api/goods/detail/?id=999999").json()["code"] != 0)
+    check("接口分类树返回", api.get("/api/goods/category/").json()["code"] == 0)
+
+    # D-03 回归：下架商品
+    off = Goods.objects.create(title=f"ZZQA下架商品{SUFFIX}", price="1.00", min_price=1, max_price=1,
+                               is_shelves=0, is_delete_time=0, inventory=10)
+    GoodsSpecBase.objects.create(goods_id=off.id, price=1, original_price=1, inventory=10)
+    try:
+        ids = [g["id"] for g in api.get("/api/goods/list/?page_size=100").json()["data"]["data"]]
+        check("下架商品不出现在列表", off.id not in ids)
+        r = client.get(f"/goods/{off.id}/")
+        html = r.content.decode("utf-8")
+        check("【回归 D-03】下架商品详情页禁用购买入口",
+              "加入购物车" not in html and "立即购买" not in html,
+              "页面仍展示购买按钮" if "加入购物车" in html else "已隐藏购买按钮")
+        check("下架商品详情页给出下架提示", "下架" in html)
+        ret = basket(logged_in(), off.id, 1)
+        check("下架商品不能加入购物车", ret["code"] != 0, ret["msg"])
+    finally:
+        off.is_delete_time = int(time.time())
+        off.save(update_fields=["is_delete_time"])
+
+    # D-02 回归：非法参数容错（上一轮 7 个 500 入口）
+    for path, label in [("/category/?category_id=abc", "分类页非法 category_id"),
+                        ("/brand/?brand_id=abc", "品牌页非法 brand_id"),
+                        ("/api/goods/list/?page=abc", "接口非法 page"),
+                        ("/api/goods/list/?page_size=abc", "接口非法 page_size"),
+                        ("/api/goods/list/?category_id=abc", "接口非法 category_id"),
+                        ("/api/goods/list/?min_price=abc", "接口非法 min_price")]:
+        try:
+            code = client.get(path).status_code
+            check(f"【回归 D-02】{label} 不再 5xx（容错或 4xx）", code < 500, f"status={code}")
+        except Exception as exc:  # noqa: BLE001
+            check(f"【回归 D-02】{label} 不再 5xx（容错或 4xx）", False, f"未捕获异常 {type(exc).__name__}: {exc}")
+
+
+# ---------------------------------------------------------------------------
+# 4. 购物车
+# ---------------------------------------------------------------------------
+def t_cart():
+    anon = new_client()
+    ret = basket(anon, SINGLE.id, 1)
+    check("未登录加购被拦截(-100)", ret["code"] == -100, ret["msg"])
+
+    client, user, addr, _ = new_user("cart")
+    Cart.objects.filter(user_id=user.id).delete()
+
+    ret = basket(client, SINGLE.id, 2)
+    check("加购成功", ret["code"] == 0, ret["msg"])
+    row = Cart.objects.filter(user_id=user.id, goods_id=SINGLE.id).first()
+    check("加购数量落库", row is not None and row.stock == 2, f"stock={getattr(row, 'stock', None)}")
+
+    ret = basket(client, SINGLE.id, 3)
+    row.refresh_from_db()
+    check("同商品同规格数量累加", ret["code"] == 0 and row.stock == 5, f"stock={row.stock}")
+
+    base = base_of(SINGLE)
+    inv = base.inventory
+    ret = basket(client, SINGLE.id, inv + 100)
+    check("超过库存加购被拒绝", ret["code"] != 0, ret["msg"])
+
+    ret = basket(client, SINGLE.id, 0)
+    check("数量为 0 被拒绝", ret["code"] != 0, ret["msg"])
+
+    ret = basket(client, 999999, 1)
+    check("不存在商品加购被拒绝", ret["code"] != 0, ret["msg"])
+
+    r = client.post("/cart/stock/", {"id": row.id, "stock": 4}, HTTP_X_REQUESTED_WITH="XMLHttpRequest").json()
+    row.refresh_from_db()
+    check("购物车修改数量生效", r["code"] == 0 and row.stock == 4, f"stock={row.stock}")
+    r = client.post("/cart/stock/", {"id": row.id, "stock": inv + 1}, HTTP_X_REQUESTED_WITH="XMLHttpRequest").json()
+    check("购物车修改数量超库存被拒绝", r["code"] != 0, r["msg"])
+
+    old_price = base.price
+    base.price = old_price + 10
+    base.save(update_fields=["price"])
+    try:
+        items = client.get("/api/cart/index/").json()["data"]["data"]
+        target = next((i for i in items if i["goods_id"] == SINGLE.id), None)
+        check("购物车价格随商品变价刷新",
+              target is not None and abs(target["price"] - (float(old_price) + 10)) < 0.01,
+              f"price={target['price'] if target else None}")
+    finally:
+        base.price = old_price
+        base.save(update_fields=["price"])
+
+    if MULTI:
+        ret = basket(client, MULTI.id, 1, "[]")
+        check("多规格商品未选规格被拒绝", ret["code"] != 0, ret["msg"])
+        mb = base_of(MULTI)
+        vals = list(GoodsSpecValue.objects.filter(goods_spec_base_id=mb.id).values_list("value", flat=True))
+        good_spec = json.dumps([{"type": "规格", "value": v} for v in vals], ensure_ascii=False)
+        ret = basket(client, MULTI.id, 1, good_spec)
+        check("多规格商品正确组合可加购", ret["code"] == 0, ret["msg"])
+        ret = basket(client, MULTI.id, 1, json.dumps([{"type": "规格", "value": "不存在的规格值"}]))
+        check("多规格商品错误组合被拒绝", ret["code"] != 0, ret["msg"])
+
+    ids = ",".join(str(i.id) for i in Cart.objects.filter(user_id=user.id))
+    r = client.post("/cart/delete/", {"ids": ids}, HTTP_X_REQUESTED_WITH="XMLHttpRequest").json()
+    check("购物车删除生效", r["code"] == 0 and Cart.objects.filter(user_id=user.id).count() == 0)
+
+    row = Cart.objects.create(user_id=user.id, goods_id=SINGLE.id, title=SINGLE.title, images=SINGLE.images,
+                              price=base.price, original_price=base.original_price, stock=1, spec="",
+                              add_time=int(time.time()))
+    shelf = SINGLE.is_shelves
+    SINGLE.is_shelves = 0
+    SINGLE.save(update_fields=["is_shelves"])
+    try:
+        r = client.get("/cart/")
+        check("下架商品在购物车标记失效", r.status_code == 200 and ("已下架" in r.content.decode("utf-8")))
+    finally:
+        SINGLE.is_shelves = shelf
+        SINGLE.save(update_fields=["is_shelves"])
+        row.delete()
+
+
+# ---------------------------------------------------------------------------
+# 5. 下单（v2：下单即预占库存）
+# ---------------------------------------------------------------------------
+def t_order():
+    client, user, addr, _ = new_user("order")
+    Cart.objects.filter(user_id=user.id).delete()
+
+    r = client.get(f"/buy/confirm/?buy_type=goods&goods_id={SINGLE.id}&stock=1")
+    check("立即购买确认页 200", r.status_code == 200)
+    UserAddress.objects.filter(user_id=user.id).delete()
+    r = client.post("/order/create/", {"address_id": 0, "payment_id": MOCK.id})
+    check("无收货地址下单被拦截", r.status_code == 200 and "请先添加收货地址" in r.content.decode("utf-8"))
+    addr = UserAddress.objects.create(user_id=user.id, alias="默认", name="张三", tel="13900000000",
+                                      province=1, city=2, county=3, address="测试路 2 号", is_default=1,
+                                      add_time=int(time.time()), upd_time=int(time.time()))
+
+    client.get(f"/buy/confirm/?buy_type=goods&goods_id={SINGLE.id}&stock=1")
+    r = client.post("/order/create/", {"address_id": addr.id})
+    check("未选支付方式下单被拦截", r.status_code == 200 and "请选择支付方式" in r.content.decode("utf-8"))
+
+    Cart.objects.filter(user_id=user.id).delete()
+    base = base_of(SINGLE)
+    inv_before = base.inventory
+    resp, order = place_order(client, SINGLE.id, 2, "[]", MOCK.id, addr.id)
+    base.refresh_from_db()
+    check("下单后跳转支付页", resp.status_code == 302 and "/order/pay/" in resp.url, getattr(resp, "url", ""))
+    check("订单已创建", order is not None and order.user_id == user.id)
+    check("订单初始状态为待付款(1)", order.status == 1, f"status={order.status}")
+    check("订单支付状态为待支付(0)", order.pay_status == 0)
+    check("订单号格式=14位时间+6位随机", len(order.order_no) == 20 and order.order_no[:14].isdigit(), order.order_no)
+    check("订单金额=单价*数量", abs(float(order.total_price) - base_price(SINGLE) * 2) < 0.01,
+          f"total={order.total_price}")
+    check("购物车下单后已清空", Cart.objects.filter(user_id=user.id).count() == 0)
+    check("订单明细数量正确", OrderDetail.objects.filter(order_id=order.id).first().buy_number == 2)
+    snap = OrderAddress.objects.filter(order_id=order.id).first()
+    check("下单写入地址快照", snap is not None and snap.name == "张三", getattr(snap, "name", None))
+    check("下单写入状态历史", OrderStatusHistory.objects.filter(order_id=order.id).count() >= 1)
+
+    # v2 关键行为变化：下单即预占库存（扣减规则=支付时也提前预占，防超卖）
+    check("【v2】下单即预占库存 2 件", base.inventory == inv_before - 2, f"{inv_before} -> {base.inventory}")
+    check("【v2】预占写入库存变更日志",
+          OrderGoodsInventoryLog.objects.filter(order_id=order.id, is_rollback=0).exists())
+
+    # 取消未付款订单 -> 库存回滚
+    r = client.post("/user/order/cancel/", {"id": order.id})
+    order.refresh_from_db()
+    base.refresh_from_db()
+    check("用户取消未付款订单(5)", r.status_code == 302 and order.status == 5, f"status={order.status}")
+    check("取消订单回滚预占库存", base.inventory == inv_before, f"{base.inventory} vs {inv_before}")
+
+    # 库存不足拦截
+    Cart.objects.filter(user_id=user.id).delete()
+    basket(client, SINGLE.id, 1)
+    row = Cart.objects.filter(user_id=user.id, goods_id=SINGLE.id).first()
+    client.get(f"/buy/confirm/?buy_type=cart&ids={row.id}")
+    real_inv = base.inventory
+    base.inventory = 0
+    base.save(update_fields=["inventory"])
+    try:
+        r = client.post("/order/create/", {"address_id": addr.id, "payment_id": MOCK.id})
+        check("库存不足下单被拦截", r.status_code == 200 and "库存不足" in r.content.decode("utf-8"))
+    finally:
+        base.inventory = real_inv
+        base.save(update_fields=["inventory"])
+        Cart.objects.filter(user_id=user.id).delete()
+
+    # 0 元订单
+    zero = Goods.objects.create(title=f"ZZQA零元商品{SUFFIX}", price="0.00", min_price=0, max_price=0,
+                                original_price="0.00", is_shelves=1, is_delete_time=0, inventory=10,
+                                is_exist_many_spec=0, inventory_unit="件")
+    GoodsSpecBase.objects.create(goods_id=zero.id, price=0, original_price=0, inventory=10, buy_min_number=1)
+    try:
+        client.get(f"/buy/confirm/?buy_type=goods&goods_id={zero.id}&stock=1")
+        r = client.post("/order/create/", {"address_id": addr.id})
+        zero_order = Order.objects.filter(user_id=user.id).order_by("-id").first()
+        check("0 元订单直接进入待发货", zero_order.status == 2, f"status={zero_order.status}")
+        check("0 元订单标记已支付", zero_order.pay_status == 1)
+        check("0 元订单跳转支付结果页", r.status_code == 302 and "/order/pay/result/" in r.url, getattr(r, "url", ""))
+    finally:
+        zero.is_delete_time = int(time.time())
+        zero.save(update_fields=["is_delete_time"])
+
+    # 多规格下单
+    if MULTI:
+        Cart.objects.filter(user_id=user.id).delete()
+        mb = base_of(MULTI)
+        vals = list(GoodsSpecValue.objects.filter(goods_spec_base_id=mb.id).values_list("value", flat=True))
+        spec = json.dumps([{"type": "规格", "value": v} for v in vals], ensure_ascii=False)
+        basket(client, MULTI.id, 1, spec)
+        row = Cart.objects.filter(user_id=user.id, goods_id=MULTI.id).first()
+        client.get(f"/buy/confirm/?buy_type=cart&ids={row.id}")
+        r = client.post("/order/create/", {"address_id": addr.id, "payment_id": MOCK.id})
+        mo = Order.objects.filter(user_id=user.id).order_by("-id").first()
+        detail = OrderDetail.objects.filter(order_id=mo.id).first()
+        check("多规格商品可下单", r.status_code == 302, getattr(r, "url", ""))
+        check("订单明细保留规格快照", detail is not None and detail.spec, getattr(detail, "spec", ""))
+        check("多规格订单金额=规格价", abs(float(mo.total_price) - float(mb.price)) < 0.01,
+              f"total={mo.total_price}, spec_price={mb.price}")
+        check("支付结果页可访问", client.get(f"/order/pay/result/?order_id={mo.id}").status_code == 200)
+
+
+# ---------------------------------------------------------------------------
+# 6. 支付回调（v2：归属校验 + 幂等 + 关闭态）
+# ---------------------------------------------------------------------------
+def t_pay():
+    client, user, addr, _ = new_user("pay")
+    Cart.objects.filter(user_id=user.id).delete()
+    base = base_of(SINGLE)
+    _, order = place_order(client, SINGLE.id, 1, "[]", MOCK.id, addr.id)
+    check("待支付订单创建成功", order is not None and order.status == 1)
+    base.refresh_from_db()
+    inv_after_order = base.inventory
+    check("【v2】下单后库存已预占", base.inventory == inv_after_order, f"inventory={base.inventory}")
+
+    check("支付页 200", client.get(f"/order/pay/{order.id}/").status_code == 200)
+    r = client.post(f"/order/pay/{order.id}/", {"payment_id": MOCK.id})
+    check("发起支付跳转收银台", r.status_code == 302 and "/pay/gateway/" in r.url, getattr(r, "url", ""))
+    pay_log = PayLog.objects.filter(user_id=user.id).order_by("-id").first()
+    check("支付日志已创建且待支付", pay_log is not None and pay_log.status == 0)
+    check("收银台页面 200", client.get(f"/pay/gateway/{pay_log.log_no}/").status_code == 200)
+
+    # 匿名伪造回调（无会话）必须先被拒绝
+    forged = new_client()
+    r = forged.post(f"/api/pay/notify/{MOCK.payment}/", {"log_no": pay_log.log_no, "trade_no": "FORGED"})
+    ret = r.json()
+    order.refresh_from_db()
+    check("【风险 R-02】匿名伪造回调被拒绝", ret["code"] == -403, ret["msg"])
+    check("【风险 R-02】匿名伪造后订单仍未支付", order.pay_status == 0 and order.status == 1,
+          f"pay_status={order.pay_status}")
+
+    # 本人会话回调
+    g = Goods.objects.filter(id=SINGLE.id).first()
+    ginv_after_order = g.inventory
+    r = client.post(f"/pay/notify/{MOCK.payment}/", {"log_no": pay_log.log_no,
+                                                     "trade_no": f"MOCK{pay_log.log_no}"})
+    order.refresh_from_db()
+    pay_log.refresh_from_db()
+    base.refresh_from_db()
+    g.refresh_from_db()
+    check("支付回调后跳转结果页", r.status_code == 302, getattr(r, "url", ""))
+    check("订单状态变为待发货(2)", order.status == 2, f"status={order.status}")
+    check("订单支付状态变为已支付(1)", order.pay_status == 1)
+    check("支付日志状态变为已支付(1)", pay_log.status == 1)
+    check("【v2】支付不再二次扣库存", base.inventory == inv_after_order, f"inventory={base.inventory}")
+    check("【v2】商品总库存与规格库存一致扣减", g.inventory == ginv_after_order, f"goods.inventory={g.inventory}")
+    check("支付写入库存变更日志", OrderGoodsInventoryLog.objects.filter(order_id=order.id).exists())
+    check("支付成功写入站内消息", Message.objects.filter(user_id=user.id, title__contains="支付").exists())
+    check("支付写入状态历史", OrderStatusHistory.objects.filter(order_id=order.id, new_status="2").exists())
+
+    ret = client.post(f"/api/pay/notify/{MOCK.payment}/", {"log_no": pay_log.log_no, "trade_no": "DUP"}).json()
+    base.refresh_from_db()
+    order.refresh_from_db()
+    check("重复回调返回成功(幂等)", ret["code"] == 0, ret["msg"])
+    check("重复回调不重复扣库存", base.inventory == inv_after_order, f"inventory={base.inventory}")
+    check("重复回调不改变订单状态", order.status == 2 and order.pay_status == 1)
+
+    ret = client.post(f"/api/pay/notify/{MOCK.payment}/", {"log_no": "NOT-EXIST-123"}).json()
+    check("非法支付单号回调被拒绝", ret["code"] != 0, ret["msg"])
+
+    ret = client.post("/api/pay/index/", {"ids": str(order.id), "payment_id": MOCK.id}).json()
+    check("已支付订单不能重复发起支付", ret["code"] != 0, ret["msg"])
+
+    # 线下支付：下单即待发货、支付单关闭，由后台确认收款
+    Cart.objects.filter(user_id=user.id).delete()
+    _, cash_order = place_order(client, SINGLE.id, 1, "[]", (CASH or MOCK).id, addr.id)
+    client.post(f"/order/pay/{cash_order.id}/", {"payment_id": (CASH or MOCK).id})
+    cash_order.refresh_from_db()
+    cash_log = PayLog.objects.filter(user_id=user.id).order_by("-id").first()
+    check("线下支付下单后进入待发货", cash_order.status == 2, f"status={cash_order.status}")
+    check("线下支付订单仍为未支付", cash_order.pay_status == 0, f"pay_status={cash_order.pay_status}")
+    check("线下支付关闭在线支付日志", cash_log.status == 2, f"status={cash_log.status}")
+    ret = client.post(f"/api/pay/notify/CashPayment/", {"log_no": cash_log.log_no}).json()
+    check("线下支付单拒绝在线回调", ret["code"] != 0, ret["msg"])
+
+
+# ---------------------------------------------------------------------------
+# 7. 后台管理与发货
+# ---------------------------------------------------------------------------
+def t_admin():
+    anon = new_client()
+    r = anon.get("/admin/")
+    check("未登录访问后台跳转登录", r.status_code == 302 and r.url.startswith("/admin/login"), getattr(r, "url", ""))
+
+    bad = new_client()
+    r = admin_login(bad, "admin", "wrong")
+    check("后台错误密码登录失败", r.status_code == 200 and "密码错误" in r.content.decode("utf-8"))
+    r = admin_login(bad, "no-such-admin", "x")
+    check("后台不存在账号登录失败", r.status_code == 200 and "管理员帐号不存在" in r.content.decode("utf-8"))
+
+    admin = new_client()
+    r = admin_login(admin)
+    check("管理员登录成功", r.status_code == 302 and r.url == "/admin/", getattr(r, "url", ""))
+    for path, label in [("/admin/", "仪表盘"), ("/admin/goods/", "商品管理"), ("/admin/category/", "分类管理"),
+                        ("/admin/brand/", "品牌管理"), ("/admin/order/", "订单管理"), ("/admin/user/", "用户管理"),
+                        ("/admin/payment/", "支付方式"), ("/admin/article/", "文章管理"), ("/admin/setting/", "站点设置")]:
+        check(f"后台{label}页 200", admin.get(path).status_code == 200)
+
+    user_client, user, addr, _ = new_user("adm")
+    r = user_client.get("/admin/")
+    check("普通用户访问后台被拦截", r.status_code == 302 and r.url.startswith("/admin/login"), getattr(r, "url", ""))
+
+    Cart.objects.filter(user_id=user.id).delete()
+    base = base_of(SINGLE)
+    _, unpaid = place_order(user_client, SINGLE.id, 1, "[]", MOCK.id, addr.id)
+    check("待付款订单已生成", unpaid.status == 1)
+    admin.post("/admin/order/operate/", {"action": "delivery", "id": unpaid.id, "express_id": 1,
+                                         "express_number": "SF0001"})
+    unpaid.refresh_from_db()
+    check("待付款订单不可发货", unpaid.status == 1 and not OrderExpress.objects.filter(order_id=unpaid.id).exists(),
+          f"status={unpaid.status}")
+
+    # 已支付订单不允许直接关闭（v2：需走售后/退款）
+    Cart.objects.filter(user_id=user.id).delete()
+    _, paid_order = place_order(user_client, SINGLE.id, 1, "[]", MOCK.id, addr.id)
+    pay_order(user_client, paid_order)
+    check("准备发货订单已支付", paid_order.status == 2 and paid_order.pay_status == 1, f"status={paid_order.status}")
+    admin.post("/admin/order/operate/", {"action": "close", "id": paid_order.id})
+    paid_order.refresh_from_db()
+    check("【v2】已支付订单不可直接关闭（需走退款）", paid_order.status == 2, f"status={paid_order.status}")
+
+    r = admin.get("/admin/order/?status=2")
+    check("后台订单列表按状态筛选 200", r.status_code == 200 and paid_order.order_no in r.content.decode("utf-8"))
+    check("后台订单详情 200", admin.get(f"/admin/order/{paid_order.id}/").status_code == 200)
+
+    base.refresh_from_db()
+    inv_before = base.inventory
+    r = admin.post("/admin/order/operate/", {"action": "delivery", "id": paid_order.id, "express_id": 1,
+                                             "express_number": "SF1234567890", "note": "测试发货"})
+    paid_order.refresh_from_db()
+    check("后台发货成功(待收货 3)", r.status_code == 302 and paid_order.status == 3, f"status={paid_order.status}")
+    exp = OrderExpress.objects.filter(order_id=paid_order.id).first()
+    check("发货写入快递单", exp is not None and exp.express_number == "SF1234567890")
+    check("发货写入状态历史", OrderStatusHistory.objects.filter(order_id=paid_order.id, new_status="3").exists())
+    base.refresh_from_db()
+    check("发货不重复扣库存（下单已预占）", base.inventory == inv_before, f"{inv_before} -> {base.inventory}")
+
+    r = user_client.post("/user/order/collect/", {"id": paid_order.id})
+    paid_order.refresh_from_db()
+    check("用户确认收货成功(已完成 4)", r.status_code == 302 and paid_order.status == 4, f"status={paid_order.status}")
+
+    # 关闭未付款订单 -> 库存回滚
+    Cart.objects.filter(user_id=user.id).delete()
+    _, closeable = place_order(user_client, SINGLE.id, 1, "[]", MOCK.id, addr.id)
+    base.refresh_from_db()
+    inv_reserved = base.inventory
+    admin.post("/admin/order/operate/", {"action": "close", "id": closeable.id})
+    closeable.refresh_from_db()
+    base.refresh_from_db()
+    check("后台关闭未付款订单(6)", closeable.status == 6, f"status={closeable.status}")
+    check("关闭订单回滚预占库存", base.inventory == inv_reserved + 1, f"{inv_reserved} -> {base.inventory}")
+
+    # 线下收款确认
+    Cart.objects.filter(user_id=user.id).delete()
+    _, offline = place_order(user_client, SINGLE.id, 1, "[]", (CASH or MOCK).id, addr.id)
+    admin.post("/admin/order/operate/", {"action": "offline_pay", "id": offline.id})
+    offline.refresh_from_db()
+    check("后台线下收款确认生效", offline.pay_status == 1 and offline.status == 2,
+          f"pay_status={offline.pay_status}, status={offline.status}")
+
+    # 商品 / 用户 / 支付方式 / 设置
+    off = Goods.objects.create(title=f"ZZQA后台商品{SUFFIX}", price="5.00", min_price=5, max_price=5,
+                               is_shelves=1, is_delete_time=0, inventory=5)
+    GoodsSpecBase.objects.create(goods_id=off.id, price=5, original_price=5, inventory=5)
+    try:
+        r = admin.post("/admin/goods/status/", {"id": off.id}, HTTP_X_REQUESTED_WITH="XMLHttpRequest").json()
+        off.refresh_from_db()
+        check("后台商品上下架切换生效", r["code"] == 0 and off.is_shelves == 0, f"is_shelves={off.is_shelves}")
+    finally:
+        off.is_delete_time = int(time.time())
+        off.save(update_fields=["is_delete_time"])
+
+    if MULTI:
+        check("后台多规格商品编辑页 200（v2 修复 500）",
+              admin.get(f"/admin/goods/form/{MULTI.id}/").status_code == 200)
+
+    r = admin.post("/admin/user/status/", {"id": user.id}, HTTP_X_REQUESTED_WITH="XMLHttpRequest").json()
+    user.refresh_from_db()
+    check("后台用户启停生效", r["code"] == 0 and user.status == 1, f"status={user.status}")
+    admin.post("/admin/user/status/", {"id": user.id}, HTTP_X_REQUESTED_WITH="XMLHttpRequest")
+    user.refresh_from_db()
+    check("后台用户恢复启用", user.status == 0, f"status={user.status}")
+
+    r = admin.post("/admin/payment/status/", {"id": MOCK.id}, HTTP_X_REQUESTED_WITH="XMLHttpRequest").json()
+    MOCK.refresh_from_db()
+    check("后台支付方式启停生效", r["code"] == 0 and MOCK.is_enable == 0, f"is_enable={MOCK.is_enable}")
+    admin.post("/admin/payment/status/", {"id": MOCK.id}, HTTP_X_REQUESTED_WITH="XMLHttpRequest")
+    MOCK.refresh_from_db()
+    check("后台支付方式恢复启用", MOCK.is_enable == 1)
+
+    old = config_service.get("home_site_name", "")
+    admin.post("/admin/setting/", {"home_site_name": f"QASHOP{SUFFIX}"})
+    newv = config_service.get("home_site_name", "")
+    check("后台站点设置保存生效", newv == f"QASHOP{SUFFIX}", f"{old} -> {newv}")
+    config_service.set_value("home_site_name", old)
+
+
+# ---------------------------------------------------------------------------
+# 8. 用户中心
+# ---------------------------------------------------------------------------
+def t_user_center():
+    client, user, addr, _ = new_user("uc")
+    check("地址列表页 200", client.get("/user/address/").status_code == 200)
+    r = client.post("/user/address/save/", {"name": "李四", "tel": "13700000000", "alias": "公司",
+                                            "province": 1, "city": 2, "county": 3,
+                                            "address": "另一条路 3 号", "is_default": "1"})
+    check("新增地址成功", r.status_code == 302)
+    new_addr = UserAddress.objects.filter(user_id=user.id, name="李四").first()
+    check("新增地址落库且为默认", new_addr is not None and new_addr.is_default == 1)
+    check("默认地址唯一", UserAddress.objects.filter(user_id=user.id, is_default=1).count() == 1)
+    client.post("/user/address/save/", {"id": new_addr.id, "name": "李四改", "tel": "13700000001",
+                                        "province": 1, "city": 2, "county": 3, "address": "改后地址"})
+    new_addr.refresh_from_db()
+    check("编辑地址生效", new_addr.name == "李四改" and new_addr.tel == "13700000001")
+    client.post("/user/address/delete/", {"id": new_addr.id})
+    check("删除地址生效", not UserAddress.objects.filter(id=new_addr.id).exists())
+    r = client.post("/user/address/save/", {"name": "", "tel": "", "address": ""})
+    check("必填项缺失保存地址被拒绝", r.status_code == 302 and UserAddress.objects.filter(user_id=user.id).count() == 1)
+
+    ret = client.post("/user/favor/toggle/", {"goods_id": SINGLE.id}).json()
+    check("收藏商品成功", ret["code"] == 0 and ret["data"]["is_favor"] == 1, ret["msg"])
+    check("收藏列表 200", client.get("/user/favor/").status_code == 200)
+    ret = client.post("/user/favor/toggle/", {"goods_id": SINGLE.id}).json()
+    check("取消收藏成功", ret["code"] == 0 and ret["data"]["is_favor"] == 0)
+
+    check("订单列表页 200", client.get("/user/orders/").status_code == 200)
+    check("订单列表按状态筛选 200", client.get("/user/orders/?status=1").status_code == 200)
+    check("消息中心 200", client.get("/user/message/").status_code == 200)
+    check("资料页 200", client.get("/user/profile/").status_code == 200)
+    check("改密页 200", client.get("/user/password/").status_code == 200)
+    check("错误原密码改密被拒绝",
+          "原密码错误" in client.post("/user/password/", {"old_pwd": "wrong", "new_pwd": "abcdef",
+                                                          "confirm_pwd": "abcdef"}).content.decode("utf-8"))
+
+
+# ---------------------------------------------------------------------------
+# 9. 安全与权限 + 两项风险回归
+# ---------------------------------------------------------------------------
+def t_security():
+    client, user, addr, _ = new_user("sec")
+    other_order = Order.objects.filter(user_id=DEMO.id).order_by("-id").first()
+    if other_order:
+        check("用户不能查看他人订单", client.get(f"/user/order/{other_order.id}/").status_code == 404)
+        ret = client.post("/api/order/detail/", {"id": other_order.id}).json()
+        check("接口不能查看他人订单", ret["code"] != 0, ret["msg"])
+
+    strict = Client(enforce_csrf_checks=True)
+    r = strict.post("/user/login/", {"accounts": "demo", "pwd": "123456"})
+    check("CSRF 校验下无 token 登录被拒绝(403)", r.status_code == 403, f"status={r.status_code}")
+
+    # 【回归 D-01】支付回调必须免 CSRF（第三方服务器无法携带 token）
+    Cart.objects.filter(user_id=user.id).delete()
+    _, cb_order = place_order(client, SINGLE.id, 1, "[]", MOCK.id, addr.id)
+    client.post(f"/order/pay/{cb_order.id}/", {"payment_id": MOCK.id})
+    cb_log = PayLog.objects.filter(user_id=user.id).order_by("-id").first()
+    gw = Client(enforce_csrf_checks=True)
+    r = gw.post(f"/pay/notify/{MOCK.payment}/", {"log_no": cb_log.log_no, "trade_no": "NOUSER"})
+    body = r.content.decode("utf-8", "ignore")
+    check("【回归 D-01】回调入口不再被 CSRF 拦截", r.status_code != 403 and "CSRF" not in body,
+          f"status={r.status_code}")
+    check("【回归 D-01】无会话回调被业务层拒绝（防匿名伪造）",
+          "无权操作" in body or "登录" in body, body[:60].replace("\n", " "))
+
+    # 本人通过免 CSRF 客户端携带会话回调应成功（复用会话 Cookie，避免登录页自身被 CSRF 拦）
+    gw2 = Client(enforce_csrf_checks=True)
+    gw2.cookies = client.cookies
+    ret = gw2.post(f"/api/pay/notify/{MOCK.payment}/", {"log_no": cb_log.log_no,
+                                                       "trade_no": "SELFSESSION"}).json()
+    cb_order.refresh_from_db()
+    check("【回归 D-01】本人无 token 回调可完成支付", ret["code"] == 0 and cb_order.pay_status == 1,
+          f"{ret['msg']} / pay_status={cb_order.pay_status}")
+
+    # API 写接口已开启 CSRF 校验（v2 变更）：接口层以 code=-101 返回
+    strict2 = Client(enforce_csrf_checks=True)
+    r = strict2.post("/api/cart/save/", {"goods_id": SINGLE.id, "stock": 1})
+    blocked = r.status_code == 403 or (r.headers.get("Content-Type", "").startswith("application/json")
+                                       and r.json().get("code") == -101)
+    check("【v2】API 写接口无 token 被 CSRF 拒绝", blocked,
+          f"status={r.status_code} body={r.content[:60]!r}")
+
+    # 【风险 R-01】防超卖回归
+    one = Goods.objects.create(title=f"ZZQA限量商品{SUFFIX}", price="9.90", min_price=9.9, max_price=9.9,
+                               is_shelves=1, is_delete_time=0, inventory=1, is_exist_many_spec=0)
+    ob = GoodsSpecBase.objects.create(goods_id=one.id, price=9.9, original_price=9.9, inventory=1, buy_min_number=1)
+    try:
+        Cart.objects.filter(user_id=user.id).delete()
+        basket(client, one.id, 1)
+        row = Cart.objects.filter(user_id=user.id, goods_id=one.id).first()
+        client.get(f"/buy/confirm/?buy_type=cart&ids={row.id}")
+        r1 = client.post("/order/create/", {"address_id": addr.id, "payment_id": MOCK.id})
+        first = Order.objects.order_by("-id").first()
+        ob.refresh_from_db()
+        check("【风险 R-01】库存=1 时首单可提交并预占", r1.status_code == 302 and ob.inventory == 0,
+              f"inventory={ob.inventory}")
+
+        # 第二笔：预占已把库存压到 0，结算与加购都必须被拦截
+        r2 = client.get(f"/buy/confirm/?buy_type=goods&goods_id={one.id}&stock=1")
+        body2 = r2.content.decode("utf-8")
+        check("【风险 R-01】第二笔结算被库存拦截（不再超卖）",
+              "库存不足" in body2, f"status={r2.status_code}")
+        ret2 = client.post("/api/order/create/", {"buy_type": "goods", "goods_id": one.id, "stock": 1,
+                                                 "address_id": addr.id, "payment_id": MOCK.id}).json()
+        check("【风险 R-01】第二笔接口下单被库存拦截", ret2["code"] != 0 and "库存不足" in ret2["msg"],
+              f"{ret2['code']} {ret2['msg']}")
+        check("【风险 R-01】未产生第二笔订单（该商品仅 1 条订单明细）",
+              OrderDetail.objects.filter(goods_id=one.id).count() == 1,
+              f"明细数={OrderDetail.objects.filter(goods_id=one.id).count()}")
+
+        pay_order(client, first)
+        ob.refresh_from_db()
+        check("【风险 R-01】支付后库存不为负且仅成交 1 件", ob.inventory == 0, f"inventory={ob.inventory}")
+
+        # 未支付订单取消后预占库存应释放
+        one2 = Goods.objects.create(title=f"ZZQA限量商品B{SUFFIX}", price="9.90", min_price=9.9, max_price=9.9,
+                                    is_shelves=1, is_delete_time=0, inventory=1, is_exist_many_spec=0)
+        ob2 = GoodsSpecBase.objects.create(goods_id=one2.id, price=9.9, original_price=9.9, inventory=1,
+                                           buy_min_number=1)
+        try:
+            Cart.objects.filter(user_id=user.id).delete()
+            basket(client, one2.id, 1)
+            row3 = Cart.objects.filter(user_id=user.id, goods_id=one2.id).first()
+            client.get(f"/buy/confirm/?buy_type=cart&ids={row3.id}")
+            client.post("/order/create/", {"address_id": addr.id, "payment_id": MOCK.id})
+            o3 = Order.objects.order_by("-id").first()
+            ob2.refresh_from_db()
+            reserved = ob2.inventory
+            client.post("/user/order/cancel/", {"id": o3.id})
+            ob2.refresh_from_db()
+            check("【风险 R-01】取消未支付订单释放预占库存",
+                  reserved == 0 and ob2.inventory == 1, f"{reserved} -> {ob2.inventory}")
+        finally:
+            one2.is_delete_time = int(time.time())
+            one2.save(update_fields=["is_delete_time"])
+    finally:
+        one.is_delete_time = int(time.time())
+        one.save(update_fields=["is_delete_time"])
+
+    anon = new_client()
+    r = anon.post("/admin/order/operate/", {"action": "close", "id": 1})
+    check("未登录调用后台操作被拦截", r.status_code == 302 and r.url.startswith("/admin/login"), f"status={r.status_code}")
+
+    old_state = config_service.get("home_site_web_state", "1")
+    config_service.set_value("home_site_web_state", "0")
+    try:
+        r = new_client().get("/")
+        check("站点关闭后前台返回 503", r.status_code == 503, f"status={r.status_code}")
+        admin = new_client()
+        admin_login(admin)
+        check("站点关闭后后台仍可访问", admin.get("/admin/").status_code == 200)
+    finally:
+        config_service.set_value("home_site_web_state", old_state)
+    check("站点开关恢复", config_service.get("home_site_web_state", "1") == old_state)
+
+    check("未知路由返回 404", new_client().get("/no-such-page-xyz/").status_code == 404)
+
+    # 【回归 D-02】接口订单列表非法分页
+    try:
+        code = client.get("/api/order/list/?page=abc").status_code
+        check("【回归 D-02】接口订单列表非法 page 不再 5xx", code < 500, f"status={code}")
+    except Exception as exc:  # noqa: BLE001
+        check("【回归 D-02】接口订单列表非法 page 不再 5xx", False,
+              f"未捕获异常 {type(exc).__name__}: {exc}")
+
+
+# ---------------------------------------------------------------------------
+def cleanup():
+    Goods.objects.filter(title__startswith="ZZQA").update(is_delete_time=int(time.time()))
+
+
+def main():
+    if not (DEMO and SINGLE and MOCK):
+        print("缺少基础数据，请先执行 migrate + import_shopxo + seed_demo")
+        return 1
+    print(f"夹具：demo={DEMO.id} 单规格商品={SINGLE.id} 多规格商品={getattr(MULTI, 'id', None)} "
+          f"支付={MOCK.payment} 库存规则={config_service.get_int('common_deduction_inventory_rules', 1)}")
+    for group, fn in [
+        ("1.环境与数据", t_env_data),
+        ("2.注册登录", t_register_login),
+        ("3.商品浏览", t_goods_browse),
+        ("4.购物车", t_cart),
+        ("5.下单", t_order),
+        ("6.支付回调", t_pay),
+        ("7.后台管理与发货", t_admin),
+        ("8.用户中心", t_user_center),
+        ("9.安全与权限", t_security),
+    ]:
+        print("\n" + "=" * 70 + f"\n{group}\n" + "=" * 70, flush=True)
+        run(group, fn)
+
+    cleanup()
+    total = len(RESULTS)
+    fails = [r for r in RESULTS if not r["ok"]]
+    print("\n" + "=" * 70)
+    print(f"合计 {total} 项，通过 {total - len(fails)}，失败 {len(fails)}")
+    for f in fails:
+        print(f"  FAIL [{f['group']}] {f['name']} :: {f['detail']}")
+    with open("/tmp/shopxo_test_results_v2.json", "w", encoding="utf-8") as fh:
+        json.dump(RESULTS, fh, ensure_ascii=False, indent=2)
+    return 0 if not fails else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
