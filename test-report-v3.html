@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShopXO Django 重构版 测试验证报告（第三轮 · db49b71ad）</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --card:#fff; --ink:#1b1f24; --muted:#5b6572; --line:#e3e7ec;
+    --pass:#12805c; --passbg:#e6f5ef; --fail:#b3261e; --failbg:#fdecea;
+    --warn:#8a5a00; --warnbg:#fff4dc; --info:#1d4ed8; --infobg:#e8efff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:15px/1.75 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}
+  .wrap{max-width:1100px;margin:0 auto;padding:40px 24px 80px}
+  header{background:linear-gradient(135deg,#0f2b46,#1f4e79);color:#fff;border-radius:14px;padding:32px 34px}
+  header h1{margin:0 0 6px;font-size:26px;letter-spacing:.3px}
+  header .sub{color:#c9d8e6;font-size:14px}
+  header .meta{margin-top:18px;display:flex;flex-wrap:wrap;gap:10px}
+  header .meta span{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.18);
+    padding:4px 10px;border-radius:999px;font-size:12.5px;color:#e8eef4}
+  h2{margin:38px 0 14px;font-size:19px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  h3{margin:22px 0 8px;font-size:16px}
+  p{margin:8px 0}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 24px;margin:14px 0}
+  table{width:100%;border-collapse:collapse;font-size:14px;background:#fff;border-radius:10px;overflow:hidden}
+  th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  th{background:#f0f2f5;font-weight:600;font-size:13.5px;color:#39424d}
+  tr:last-child td{border-bottom:none}
+  td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .badge{display:inline-block;padding:1px 8px;border-radius:6px;font-size:12px;font-weight:600;white-space:nowrap}
+  .p{background:var(--passbg);color:var(--pass)} .f{background:var(--failbg);color:var(--fail)}
+  .w{background:var(--warnbg);color:var(--warn)} .i{background:var(--infobg);color:var(--info)}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));gap:12px;margin:18px 0}
+  .kpi{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+  .kpi .v{font-size:25px;font-weight:700;line-height:1.2}
+  .kpi .l{font-size:12.5px;color:var(--muted);margin-top:2px}
+  .kpi.ok .v{color:var(--pass)} .kpi.bad .v{color:var(--fail)} .kpi.tot .v{color:#1f2937} .kpi.inf .v{color:var(--info)}
+  pre{background:#0f172a;color:#e2e8f0;padding:14px 16px;border-radius:10px;overflow:auto;
+    font:12.8px/1.65 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin:10px 0}
+  code{background:#eef1f5;padding:1px 5px;border-radius:4px;font:12.8px ui-monospace,Menlo,Consolas,monospace}
+  pre code{background:none;padding:0;color:inherit}
+  ul,ol{margin:8px 0 8px 22px;padding:0} li{margin:5px 0}
+  .muted{color:var(--muted);font-size:13.5px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:760px){.grid2{grid-template-columns:1fr}}
+  .box{border-left:4px solid var(--pass);background:#fff;border:1px solid var(--line);border-left-width:4px;
+    border-radius:10px;padding:16px 20px;margin:14px 0}
+  .box.warn{border-left-color:#d97706} .box.info{border-left-color:#2563eb}
+  .box h3{margin-top:0;font-size:16px}
+  footer{margin-top:44px;color:var(--muted);font-size:12.5px;text-align:center}
+  .tag{font-size:12px;background:#eef1f5;border-radius:5px;padding:1px 6px;color:#475569;margin-right:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>ShopXO Django 重构版 · 测试验证报告（第三轮 / 二轮修复复验）</h1>
+  <div class="sub">共享 bundle <code>/home/trae/shopxo/django-refactor.bundle</code> · 新 HEAD <strong>db49b71ad</strong>（在 7a9216841 之后新增 R-1~R-8、N-01/N-02 共 10 个提交）· 仅验证，未推送、未提交</div>
+  <div class="meta">
+    <span>Python 3.13.5</span><span>Django 6.1.4</span><span>SQLite</span>
+    <span>生产模式 DEBUG=0</span><span>执行日期 2026-12-31</span>
+  </div>
+</header>
+
+<h2>一、结论摘要</h2>
+<div class="kpis">
+  <div class="kpi tot"><div class="v">261</div><div class="l">独立 E2E 用例（上轮 196 + 本轮专项 65）</div></div>
+  <div class="kpi ok"><div class="v">261</div><div class="l">全部通过（0 失败）</div></div>
+  <div class="kpi ok"><div class="v">226</div><div class="l">自带冒烟测试通过（上轮 172）</div></div>
+  <div class="kpi ok"><div class="v">34</div><div class="l">真实进程 HTTP 复验通过</div></div>
+  <div class="kpi ok"><div class="v">7 / 7</div><div class="l">指定重点项全部复验通过</div></div>
+  <div class="kpi inf"><div class="v">1 + 1</div><div class="l">新发现（P2 依赖缺失 / 观察项）</div></div>
+</div>
+
+<div class="box">
+<h3>总体判断：10 个提交全部生效，7 个指定重点项均闭环</h3>
+<ul>
+  <li><strong>R-1 超时关单释放库存</strong>：新增 <code>order_auto_close</code> 管理命令 + <code>order_service.order_auto_close()</code>，超时未付款订单被置为已关闭（status=6），预占库存按库存日志回滚、写状态历史与站内消息；线下支付（待收款）订单被显式排除，不会被误关。命令支持 <code>--minutes / --limit / --dry-run</code>，并支持 <code>SHOPXO_ORDER_AUTO_CLOSE_MINUTES</code> 环境变量与站点配置 <code>common_order_auto_close_time</code>，<code>0</code> 可停用。</li>
+  <li><strong>R-2 微信回调强制验签</strong>：<code>platform_public_key</code> 纳入 <code>is_configured</code> 判定，缺失即视为未配置；网关层在缺公钥、缺验签头、时间戳非法/过期、签名不匹配时<strong>全部拒收</strong>，并新增商户号 / 应用号一致性校验，彻底消除「无公钥即跳过验签」的分支。</li>
+  <li><strong>R-5 登录限速 IP</strong>：<code>client_ip()</code> 默认只取 <code>REMOTE_ADDR</code>，仅当来源命中 <code>SHOPXO_TRUSTED_PROXIES</code> 时才读取 <code>X-Forwarded-For</code>；实测轮换伪造 XFF 连续 6 次失败仍触发「次数过多」，限速无法被绕过。</li>
+  <li><strong>R-6 短信 console 生产拒绝 + 日志脱敏</strong>：<code>DEBUG=0</code> 且未显式开启 <code>SHOPXO_SMS_DEBUG</code> / <code>common_sms_console_allow</code> 时，调试短信直接失败并写失败原因；日志中验证码一律脱敏为 <code>1****0</code> 形式，失败记录也不落明文。</li>
+  <li><strong>R-7 支付页归属校验</strong>：收银台 <code>/pay/gateway/</code>、微信扫码页 <code>/pay/wechat/</code>、二维码 <code>/pay/qrcode/</code> 统一走 <code>_pay_log_for_user()</code>；匿名与他人访问均 <strong>403</strong>，支付单不存在 <strong>404</strong>，本人正常 200。</li>
+  <li><strong>N-01 API CSRF Token</strong>：新增 <code>GET /api/csrf/</code>，匿名即可拿到 token 与 csrftoken cookie，声明 <code>header_name=X-CSRFToken</code>；纯 API 客户端「取 token → 登录 → 带 token 写接口」全链路实测成功。</li>
+  <li><strong>N-02 线下发货开关</strong>：新增 <code>common_under_line_delivery_need_pay</code>（默认 0）。开启后线下支付且未收款的订单发货被拦截并给出明确提示，后台订单详情同步展示警告；确认收款后发货恢复正常。</li>
+</ul>
+<p><strong>本轮新发现 1 项 P2 + 1 项观察：</strong>① <code>requirements.txt</code> 只声明了 <code>qrcode</code>，<strong>未声明 Pillow</strong>，按 README 装完依赖后「支付单存在 <code>code_url</code>」时访问 <code>/pay/qrcode/&lt;log_no&gt;/</code> 直接 500（<code>ModuleNotFoundError: No module named 'PIL'</code>）；② 超时关单依赖外部计划任务（cron / systemd timer）驱动，项目未内置调度器，部署清单需显式配置。</p>
+</div>
+
+<h2>二、本轮变更（7a9216841 → db49b71ad，10 个提交）</h2>
+<table>
+  <tr><th style="width:86px">编号</th><th style="width:110px">提交</th><th>改动要点</th><th style="width:128px">主要文件</th></tr>
+  <tr><td><span class="badge i">R-1</span></td><td><code>d3c7473fc</code></td><td>订单超时自动关闭并释放预占库存（新增管理命令、dry-run、环境变量与站点配置）</td><td><code>services/order.py</code><br><code>apps/order/management/commands/order_auto_close.py</code></td></tr>
+  <tr><td><span class="badge i">R-2</span></td><td><code>631c618e8</code></td><td>微信回调强制验签：缺平台公钥即拒收，校验时间戳有效期与商户号/应用号</td><td><code>services/pay_wechat.py</code><br><code>services/pay.py</code></td></tr>
+  <tr><td><span class="badge i">R-3</span></td><td><code>b28f94713</code></td><td>API CSRF 拦截返回 HTTP 403（保留 <code>code=-101</code> 与提示）</td><td><code>apps/core/views.py</code></td></tr>
+  <tr><td><span class="badge i">R-4</span></td><td><code>9e05a1159</code></td><td>剩余 <code>int()</code> 参数统一容错，避免非法参数 500</td><td><code>services/*</code>、<code>apps/adminpanel/views.py</code></td></tr>
+  <tr><td><span class="badge i">R-5</span></td><td><code>c7909f2b5</code></td><td>登录限速 IP 默认只信任 <code>REMOTE_ADDR</code>，可信代理才读 XFF</td><td><code>services/security.py</code><br><code>shopxo/settings.py</code></td></tr>
+  <tr><td><span class="badge i">R-6</span></td><td><code>c1414018f</code></td><td>短信 console 调试模式生产默认拒绝，发送日志验证码脱敏</td><td><code>services/notify.py</code></td></tr>
+  <tr><td><span class="badge i">R-7</span></td><td><code>7688e9367</code></td><td>收银台 / 微信扫码页 / 二维码统一校验支付单归属</td><td><code>apps/order/views.py</code></td></tr>
+  <tr><td><span class="badge i">R-8</span></td><td><code>f4968f9c2</code></td><td>真实支付渠道退款默认阻止误用，后台标记人工处理</td><td><code>services/aftersale.py</code></td></tr>
+  <tr><td><span class="badge w">N-01</span></td><td><code>7e5fc4953</code></td><td>新增 <code>GET /api/csrf/</code>，纯 API 客户端可获取 CSRF Token</td><td><code>apps/api/views.py</code><br><code>shopxo/urls.py</code></td></tr>
+  <tr><td><span class="badge w">N-02</span></td><td><code>db49b71ad</code></td><td>线下支付订单发货前可配置强制确认收款，补 N-01/N-02 回归断言与文档</td><td><code>services/order.py</code><br><code>apps/adminpanel/views.py</code></td></tr>
+</table>
+
+<h2>三、环境与初始化</h2>
+<table>
+  <tr><th style="width:170px">项目</th><th>内容</th></tr>
+  <tr><td>分支 / 提交</td><td>本地 <code>test/django-refactor-v3</code> = <code>db49b71ad</code>（由共享 bundle fetch 后创建），工作区仅 <code>qa/</code> 为未跟踪测试文件，<strong>无提交、无推送</strong></td></tr>
+  <tr><td>运行方式</td><td><code>SHOPXO_DEBUG=0</code> 生产模式；<code>SHOPXO_SECRET_KEY</code> 必填（缺失时 <code>manage.py</code> 直接 <code>ImproperlyConfigured</code>，护栏已验证）；<code>SHOPXO_ALLOWED_HOSTS='*'</code></td></tr>
+  <tr><td>初始化结果</td><td><code>check</code> 0 issue；<code>migrate</code> 无待应用迁移（本轮 10 个提交未改模型）；<code>makemigrations --check</code> 无变更；数据仍为 5983 行（商品 28 / 分类 766 / 地区 3447 / 配置 331）</td></tr>
+  <tr><td>依赖</td><td><code>Django&gt;=5.2,&lt;7.0</code>、<code>cryptography&gt;=42</code>、<code>qrcode&gt;=7.4</code>；<span class="badge w">缺失</span> Pillow（见第九章 D-05）</td></tr>
+</table>
+
+<h3>实际执行命令</h3>
+<pre><code>git fetch /home/trae/shopxo/django-refactor.bundle refs/heads/django-refactor
+git checkout -b test/django-refactor-v3 db49b71ad
+export SHOPXO_DEBUG=0 SHOPXO_SECRET_KEY=&lt;测试密钥&gt; SHOPXO_ALLOWED_HOSTS='*'
+python manage.py check &amp;&amp; python manage.py migrate &amp;&amp; python manage.py makemigrations --check
+python tools/smoke_test.py            # 自带冒烟
+python qa/e2e_test.py                 # 独立 E2E（261 项）
+python manage.py runserver 0.0.0.0:8000 --noreload   # 真实 HTTP 复验
+</code></pre>
+
+<h2>四、结果统计</h2>
+<h3>独立 E2E 套件（qa/e2e_test.py，261 项 / 17 组）</h3>
+<table>
+  <tr><th>分组</th><th style="width:80px">用例</th><th style="width:80px">失败</th><th>说明</th></tr>
+  <tr><td>1. 环境与数据</td><td class="num">11</td><td class="num">0</td><td>数据量、密码哈希兼容、生产配置护栏</td></tr>
+  <tr><td>2. 注册登录</td><td class="num">20</td><td class="num">0</td><td>注册/重复/校验、登录失败提示、禁用账号</td></tr>
+  <tr><td>3. 商品浏览</td><td class="num">29</td><td class="num">0</td><td>首页/分类/搜索/详情/接口排序、D-03 下架入口</td></tr>
+  <tr><td>4. 购物车</td><td class="num">15</td><td class="num">0</td><td>加购/累加/超库存/改价/多规格/失效标记</td></tr>
+  <tr><td>5. 下单</td><td class="num">25</td><td class="num">0</td><td>地址/支付方式校验、预占库存、取消回滚、0 元单</td></tr>
+  <tr><td>6. 支付回调</td><td class="num">26</td><td class="num">0</td><td>伪造拦截、幂等、线下支付、关闭态拒付</td></tr>
+  <tr><td>7. 后台管理与发货</td><td class="num">35</td><td class="num">0</td><td>登录/列表/详情/发货/关单/线下收款/设置</td></tr>
+  <tr><td>8. 用户中心</td><td class="num">16</td><td class="num">0</td><td>地址、收藏、订单列表、消息、改密</td></tr>
+  <tr><td>9. 安全与权限</td><td class="num">21</td><td class="num">0</td><td>越权、CSRF、D-01 回调免 CSRF、R-01 防超卖</td></tr>
+  <tr><td>10. <span class="badge i">R-1</span> 超时关单释放库存</td><td class="num">17</td><td class="num">0</td><td>预占/关单/回滚/历史/消息/线下排除/命令/dry-run/停用</td></tr>
+  <tr><td>11. <span class="badge i">R-2</span> 微信回调验签</td><td class="num">8</td><td class="num">0</td><td>未配置拒收、缺公钥、缺头、时间戳非法/过期、签名不符</td></tr>
+  <tr><td>12. <span class="badge i">R-5</span> 登录限速 IP</td><td class="num">4</td><td class="num">0</td><td>REMOTE_ADDR 优先、可信代理、伪造 XFF 无法绕过</td></tr>
+  <tr><td>13. <span class="badge i">R-6</span> 短信调试与脱敏</td><td class="num">7</td><td class="num">0</td><td>生产拒绝、失败日志、显式开启、脱敏规则</td></tr>
+  <tr><td>14. <span class="badge i">R-7</span> 支付页归属校验</td><td class="num">10</td><td class="num">0</td><td>匿名/他人 403、不存在 404、本人 200、二维码图片</td></tr>
+  <tr><td>15. <span class="badge i">R-8</span> 真实渠道退款</td><td class="num">4</td><td class="num">0</td><td>默认阻止、状态不变、手动处理可记账、日志标记</td></tr>
+  <tr><td>16. <span class="badge w">N-01</span> API CSRF Token</td><td class="num">6</td><td class="num">0</td><td>匿名取 token、cookie、无 token 403、带 token 成功</td></tr>
+  <tr><td>17. <span class="badge w">N-02</span> 线下发货开关</td><td class="num">7</td><td class="num">0</td><td>开关 0 可发货、开关 1 拦截+提示、确认收款后放行</td></tr>
+  <tr><th>合计</th><th class="num">261</th><th class="num">0</th><th>失败 0，退出码 0</th></tr>
+</table>
+
+<h3>自带冒烟测试（tools/smoke_test.py，29 个分组）</h3>
+<table>
+  <tr><th>指标</th><th style="width:120px">上轮</th><th style="width:120px">本轮</th><th>说明</th></tr>
+  <tr><td>断言通过</td><td class="num">172</td><td class="num">226</td><td>新增 54 条：超时关单、CSRF 状态码、API CSRF Token、微信验签细分、短信脱敏、线下开关</td></tr>
+  <tr><td>断言失败</td><td class="num">0</td><td class="num">0</td><td>「全部检查通过 ✅」</td></tr>
+  <tr><td>新增分组</td><td>—</td><td>7.7 / 8.2 / 9.1.1 / 9.3 / 9.4</td><td>超时自动关单、真实渠道退款、CSRF 状态码、int 容错、<code>/api/csrf/</code></td></tr>
+</table>
+
+<h3>真实进程 HTTP 复验（DEBUG=0，34 项）</h3>
+<p class="muted">以 <code>runserver --noreload</code> 起服务，用独立 HTTP 会话（含 Cookie/CSRF）复验主链路与本次修复，全部 34 项通过；明细见第七章。</p>
+
+<h2>五、指定重点项逐条复验</h2>
+
+<h3><span class="badge p">R-1 通过</span> 超时关单释放预占库存</h3>
+<ul>
+  <li>下单预占：库存 <code>1464→1463</code>；未超时订单执行关单后 <strong>不在关闭列表</strong>。</li>
+  <li>把 <code>add_time</code> 前推 31 分钟后执行 <code>order_auto_close(30)</code>：订单 <code>status=6 / pay_status=0</code>，库存回滚 <code>1463→1464</code>，状态历史含「超时 30 分钟未支付，系统自动关闭」，站内消息标题「订单已自动关闭」，库存日志 <code>is_rollback=1</code>。</li>
+  <li>重复执行不重复处理；线下支付未收款订单（<code>is_under_line=1</code>）被排除，仍需人工关单后才回滚库存。</li>
+  <li>管理命令：<code>--dry-run</code> 输出「待关闭：&lt;订单号&gt;」且不改状态；实际执行输出「已自动关闭 1 笔超时未支付订单」，真实进程实测订单 144 → status=6、库存 1464→1465。</li>
+  <li>停用与配置：<code>order_auto_close(0)</code> 返回「未启用」且 closed=0；<code>SHOPXO_ORDER_AUTO_CLOSE_MINUTES=5</code> 时 <code>auto_close_minutes()=5</code>；未配置时默认 30。</li>
+</ul>
+
+<h3><span class="badge p">R-2 通过</span> 微信回调强制验签</h3>
+<ul>
+  <li><code>WeChatGateway.is_configured()</code> 在缺少 <code>platform_public_key</code> 时返回 <code>False</code>；HTTP 层 <code>POST /api/pay/notify/WeChat/</code> 在渠道未配置时返回「微信支付渠道未配置，已拒绝回调」。</li>
+  <li>直接调用网关：缺公钥 → 「未配置平台证书/公钥，拒绝回调」；有公钥但无验签头 → 「回调缺少验签参数」；时间戳非数字 → 「回调时间戳非法」；时间戳超前 400 秒 → 「回调时间戳已过期」；签名不匹配 → 「微信支付回调验签失败」。<strong>不存在「无公钥跳过验签」路径</strong>。</li>
+  <li>附带复验（冒烟 10 节）：正确签名回调返回 <code>SUCCESS</code> 并推进订单支付；过期时间戳与商户号不匹配均被拒绝。</li>
+</ul>
+
+<h3><span class="badge p">R-5 通过</span> 登录限速 IP 取值</h3>
+<ul>
+  <li><code>client_ip()</code>：<code>REMOTE_ADDR=127.0.0.1</code> + 伪造 <code>X-Forwarded-For=8.8.8.8</code> → 返回 <code>127.0.0.1</code>；把 <code>127.0.0.1</code> 加入 <code>SHOPXO_TRUSTED_PROXIES</code> 后才返回 <code>8.8.8.8</code>；非可信来源仍取 REMOTE_ADDR。</li>
+  <li>集成复验：同一帐号轮换 6 个伪造 XFF 连续失败，第 6 次返回「登录失败次数过多」，限速未被绕过。</li>
+</ul>
+
+<h3><span class="badge p">R-6 通过</span> 短信 console 生产拒绝 + 日志脱敏</h3>
+<ul>
+  <li>生产模式（<code>DEBUG=0</code>，未开启调试开关）：发送返回「短信发送失败：生产环境禁止短信调试模式…」，<code>SmsLog.status=2</code> 且 <code>template_var / request_params / response_data</code> 均无明文验证码。</li>
+  <li>站点配置 <code>common_sms_console_allow=1</code> 后发送成功；日志中验证码为 <code>1****0</code>（<code>{"code":"1****0","masked":true}</code>），响应体 <code>content</code> 亦为脱敏文本。</li>
+  <li>真实进程复验：<code>notify.send_sms('13900001234','135790')</code> 返回 <code>code=-1</code>，同手机号最新日志中不含 <code>135790</code>。</li>
+</ul>
+
+<h3><span class="badge p">R-7 通过</span> 收银台 / 微信扫码页 / 二维码归属校验</h3>
+<table>
+  <tr><th>场景</th><th style="width:150px">/pay/gateway/</th><th style="width:150px">/pay/wechat/</th><th style="width:150px">/pay/qrcode/</th></tr>
+  <tr><td>匿名</td><td>403</td><td>403</td><td>403</td></tr>
+  <tr><td>其他登录用户</td><td>403</td><td>—</td><td>403</td></tr>
+  <tr><td>支付单不存在</td><td>404</td><td>404</td><td>404</td></tr>
+  <tr><td>本人</td><td>200</td><td>200</td><td>200（<code>image/*</code>）</td></tr>
+</table>
+<p class="muted">本人二维码返回 PNG 需环境安装 Pillow，见第九章 D-05；未安装时该端点 500。</p>
+
+<h3><span class="badge p">N-01 通过</span> 纯 API 客户端获取 CSRF Token</h3>
+<ul>
+  <li><code>GET /api/csrf/</code> 匿名 200，返回 <code>csrf_token</code>（≥32 位）、<code>cookie_name=shopxo_csrftoken</code>、<code>header_name=X-CSRFToken</code>，并下发 cookie。</li>
+  <li>无 token 写接口 403（<code>code=-101</code>）；<code>POST /api/user/login/</code> 本身豁免 CSRF；随后带 <code>X-CSRFToken</code> 调 <code>/api/cart/save/</code> 返回成功。</li>
+</ul>
+
+<h3><span class="badge p">N-02 通过</span> 线下支付发货前强制确认收款开关</h3>
+<ul>
+  <li>开关为 <code>0</code>（默认）：线下支付（<code>status=2 / pay_status=0</code>）订单可正常发货 → status=3。</li>
+  <li>开关为 <code>1</code>：后台订单详情出现「发货前必须确认收款」提示；发货操作返回「线下支付订单尚未确认收款，请先确认收款后再发货（可在站点设置关闭该限制）」，订单仍为 status=2 且未写快递单。</li>
+  <li>确认收款（<code>offline_pay</code>）后 <code>pay_status=1</code>，再次发货成功 → status=3。真实 HTTP 复验同样通过（开关通过后台设置页修改，服务进程内缓存同步生效）。</li>
+</ul>
+
+<h3>附带复验 R-3 / R-4 / R-8</h3>
+<ul>
+  <li><strong>R-3</strong>：<code>/api/</code> 无 token 写请求返回 <strong>HTTP 403</strong>，响应体保留 <code>{"code": -101, "msg": "CSRF 校验失败，请刷新页面后重试"}</code>（真实 HTTP 亦为 403）。</li>
+  <li><strong>R-4</strong>：<code>/api/goods/detail/?id=abc</code>、<code>/goods/1/comments/?goods_id=abc</code>、<code>/article/?category_id=abc</code>、收藏 <code>goods_id=abc</code>、<code>/api/pay/index/ ids=abc</code>、后台商品/分类/订单操作非法参数，均 &lt;500。</li>
+  <li><strong>R-8</strong>：支付宝订单退款默认被阻止（「系统未接入渠道退款接口…改为手动处理」），售后单状态不变；改为手动处理后记账成功，退款日志 <code>return_params</code> 含 <code>"mode": "manual"</code> 与 <code>"real_channel": true</code>。</li>
+</ul>
+
+<h2>六、核心业务链路（E2E 覆盖）</h2>
+<div class="grid2">
+  <div class="card">
+    <h3>前台链路</h3>
+    <ul>
+      <li>注册（含重复账号/两次密码不一致/长度不足）→ 自动登录 → 退出 → 重新登录；禁用账号拒登。</li>
+      <li>首页/分类/搜索/商品详情/品牌/文章；接口列表排序、分页、下架商品不可见且详情页无购买入口。</li>
+      <li>加购（未登录 -100、超库存、多规格组合校验）、改数量、删除、变价刷新、下架失效标记。</li>
+      <li>结算 → 下单（地址/支付方式校验、库存不足拦截、0 元单直发待发货、多规格快照）。</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>支付与后台</h3>
+    <ul>
+      <li>发起支付 → 收银台 → 模拟回调（匿名伪造被拒、幂等、关闭态拒付）→ 订单转待发货。</li>
+      <li>后台登录与 9 个管理页、订单列表筛选、发货写快递单与状态历史、关单回滚库存、线下收款确认。</li>
+      <li>用户中心：地址增删改、默认地址唯一、收藏、订单列表、消息、改密。</li>
+      <li>安全：越权访问他人订单、CSRF、站点关闭 503、未知路由 404、已支付订单不可直接关闭。</li>
+    </ul>
+  </div>
+</div>
+
+<h2>七、真实 HTTP 复验（生产模式 SHOPXO_DEBUG=0）</h2>
+<table>
+  <tr><th style="width:280px">步骤</th><th style="width:90px">结果</th><th>证据</th></tr>
+  <tr><td>首页 / 商品详情</td><td>200</td><td>正常渲染</td></tr>
+  <tr><td><span class="badge w">N-01</span> GET /api/csrf/</td><td>200</td><td>返回 token 并下发 <code>shopxo_csrftoken</code></td></tr>
+  <tr><td><span class="badge i">R-3</span> 无 token 调 /api/cart/save/</td><td>403</td><td><code>{"code":-101,"msg":"CSRF 校验失败，请刷新页面后重试"}</code></td></tr>
+  <tr><td>API 登录 + 带 X-CSRFToken 加购</td><td>成功</td><td><code>{"code":0,"msg":"加入购物车成功"}</code></td></tr>
+  <tr><td>Web 登录（表单 + CSRF）</td><td>302 → /user/</td><td>会话建立</td></tr>
+  <tr><td>加购 → 结算确认页 → 提交订单</td><td>302 → /order/pay/142/</td><td>订单创建、跳转支付页</td></tr>
+  <tr><td>发起支付 → 收银台</td><td>302 → /pay/gateway/&lt;log_no&gt;/</td><td>收银台 200</td></tr>
+  <tr><td><span class="badge i">R-7</span> 匿名访问收银台 / 二维码</td><td>403</td><td>无支付信息泄露</td></tr>
+  <tr><td><span class="badge i">R-7</span> 不存在的支付单</td><td>404</td><td>—</td></tr>
+  <tr><td>模拟支付回调</td><td>302</td><td>订单 <code>status=2, pay_status=1</code></td></tr>
+  <tr><td>后台登录 → 订单详情 → 发货</td><td>302</td><td>订单 <code>status=3</code></td></tr>
+  <tr><td>用户确认收货</td><td>302</td><td>订单 <code>status=4</code></td></tr>
+  <tr><td><span class="badge w">N-02</span> 开关=1 时线下未收款发货</td><td>拦截</td><td>提示「线下支付订单尚未确认收款…」，状态仍 2；确认收款后发货成功</td></tr>
+  <tr><td><span class="badge i">R-1</span> order_auto_close --dry-run / 实际执行</td><td>通过</td><td>dry-run 列出待关闭；执行后订单 144 → status=6，库存 1464→1465</td></tr>
+  <tr><td><span class="badge i">R-6</span> 生产进程发送调试短信</td><td>拒绝</td><td><code>-1 短信发送失败：生产环境禁止短信调试模式…</code>，日志无明文</td></tr>
+</table>
+
+<h2>八、行为变更（测试用例已同步调整）</h2>
+<table>
+  <tr><th style="width:230px">行为</th><th>变化</th></tr>
+  <tr><td>API CSRF 拦截</td><td>由「HTTP 200 + code=-101」改为 <strong>HTTP 403</strong>（保留 code=-101 与提示文案），前端与客户端应按状态码判断</td></tr>
+  <tr><td>短信调试模式</td><td>生产（DEBUG=0）默认<strong>禁止</strong> console 发送；需 <code>SHOPXO_SMS_DEBUG=1</code> 或后台 <code>common_sms_console_allow=1</code></td></tr>
+  <tr><td>支付页归属</td><td><code>/pay/gateway/</code>、<code>/pay/wechat/</code>、<code>/pay/qrcode/</code> 未登录/非本人由「正常展示」改为 <strong>403</strong>，不存在为 404</td></tr>
+  <tr><td>微信渠道配置判定</td><td><code>platform_public_key</code> 纳入必填；缺公钥视为未配置 → 回退模拟收银台或拒收回调</td></tr>
+  <tr><td>超时关单</td><td>新增默认 30 分钟（<code>common_order_auto_close_time</code>，0 停用），线下支付订单不参与</td></tr>
+  <tr><td>线下发货</td><td>新增 <code>common_under_line_delivery_need_pay</code>，默认 0（不强制），开启后必须先确认收款</td></tr>
+</table>
+
+<h2>九、本轮新发现</h2>
+
+<div class="box warn">
+<h3><span class="badge w">D-05（P2）</span>requirements.txt 未声明 Pillow，<code>/pay/qrcode/</code> 在真实二维码场景 500</h3>
+<p><strong>现象</strong>：按 README 执行 <code>pip install -r requirements.txt</code>（1 行 Django、cryptography、qrcode），访问 <code>/pay/qrcode/&lt;log_no&gt;/</code> 且支付单存在 <code>code_url</code>（微信 Native 支付成功下单后的正常场景）时返回 <strong>HTTP 500</strong>：</p>
+<pre><code>File "apps/order/views.py", line 227, in pay_qrcode
+    image = qrcode.make(code_url)
+File "qrcode/image/pil.py", line 2, in &lt;module&gt;
+    from PIL import Image, ImageDraw
+ModuleNotFoundError: No module named 'PIL'</code></pre>
+<p><strong>复现步骤</strong>：<br>
+1) 干净虚拟环境 <code>pip install -r requirements.txt</code>（确认无 Pillow）；<br>
+2) 构造本人支付单并写入 <code>request_params={"code_url": "weixin://wxpay/bizpayurl?pr=..."}</code>；<br>
+3) 以该支付单所属用户登录后 <code>GET /pay/qrcode/&lt;log_no&gt;/</code> → 500（未安装 Pillow 时）。</p>
+<p><strong>影响</strong>：真实微信扫码支付页面上的二维码无法显示，用户无法完成扫码支付；MockPay 因无 <code>code_url</code> 走 404 分支，测试环境不易暴露。</p>
+<p><strong>建议修复</strong>：把依赖改为 <code>qrcode[pil]&gt;=7.4</code>，或显式追加 <code>Pillow&gt;=10</code>，并同步 README「可选依赖」说明；也可为 <code>qrcode.make()</code> 指定无需 PIL 的 <code>qrcode.image.pure.PyPNGImage</code> 工厂。</p>
+<p class="muted">验证说明：本报告 261/261 的通过结果是在<strong>补装 Pillow</strong> 后取得的；未装 Pillow 时对应断言失败（该缺陷已按上文记录）。</p>
+</div>
+
+<div class="box info">
+<h3><span class="badge i">O-01（观察）</span>超时关单依赖外部计划任务</h3>
+<p>R-1 只提供管理命令，需由 cron / systemd timer 驱动（README 已给 crontab 示例）。若部署遗漏，超时订单不会被关闭、预占库存不会释放。建议在部署文档/启动脚本中固化该任务，或提供幂等的启动自检提示。</p>
+</div>
+
+<h2>十、覆盖范围、限制与复验方式</h2>
+<h3>本轮覆盖</h3>
+<ul>
+  <li>Django 层：17 组 261 项 E2E（含本轮 10 个提交的 65 项专项断言），全部真实读写 SQLite 数据；进程内 226 项冒烟断言；真实进程 34 项 HTTP 断言。</li>
+  <li>重点项：R-1、R-2、R-5、R-6、R-7、N-01、N-02 全部逐条复验（附带 R-3、R-4、R-8）。</li>
+  <li>回归：上两轮的 D-01/D-02/D-03、R-01/R-02 断言保留，仍全部通过。</li>
+</ul>
+<h3>未覆盖 / 限制</h3>
+<ul>
+  <li>支付宝 / 微信<strong>真实</strong>下单与验签仅在冒烟测试中用本地生成的 RSA 密钥自测，未接真实商户号与公网回调。</li>
+  <li>并发压测（多进程同时抢库存）未做；超卖结论基于条件更新逻辑与顺序场景验证。</li>
+  <li>邮件通道仅验证调试模式发送，未接真实 SMTP。</li>
+  <li>测试数据写入了本地 <code>db.sqlite3</code>（新增测试用户/订单，测试商品以 <code>ZZQA</code> 前缀标记并软删除），不影响仓库源码。</li>
+</ul>
+<h3>复验命令</h3>
+<pre><code>cd /workspace/shopxo-p2vfrbx6
+export SHOPXO_DEBUG=0 SHOPXO_SECRET_KEY='&lt;任意测试密钥&gt;' SHOPXO_ALLOWED_HOSTS='*'
+pip install -r requirements.txt &amp;&amp; pip install 'Pillow&gt;=10'   # 规避 D-05 后可全绿
+python manage.py check &amp;&amp; python manage.py migrate
+python tools/smoke_test.py        # 期望：226 通过 / 0 失败
+python qa/e2e_test.py             # 期望：261 通过 / 0 失败
+python manage.py order_auto_close --dry-run    # R-1 待关闭订单预览
+python manage.py order_auto_close              # R-1 实际关单并释放库存
+</code></pre>
+
+<footer>
+  ShopXO Django 重构版 · 第三轮测试验证报告 · 基于 db49b71ad · 仅验证，未推送、未提交 · 生成于 2026-12-31
+</footer>
+</div>
+</body>
+</html>
