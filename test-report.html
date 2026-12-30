@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShopXO Django 重构版 测试验证报告</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --card:#ffffff; --ink:#1b1f24; --muted:#5b6572;
+    --line:#e3e7ec; --pass:#12805c; --passbg:#e6f5ef;
+    --fail:#b3261e; --failbg:#fdecea; --warn:#8a5a00; --warnbg:#fff4dc;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:15px/1.75 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;}
+  .wrap{max-width:1080px;margin:0 auto;padding:40px 24px 80px}
+  header{background:linear-gradient(135deg,#1f2937,#374151);color:#fff;border-radius:14px;padding:32px 34px}
+  header h1{margin:0 0 6px;font-size:26px;letter-spacing:.3px}
+  header .sub{color:#c7d0db;font-size:14px}
+  header .meta{margin-top:18px;display:flex;flex-wrap:wrap;gap:10px}
+  header .meta span{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.18);
+    padding:4px 10px;border-radius:999px;font-size:12.5px;color:#e8edf3}
+  h2{margin:38px 0 14px;font-size:19px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  h3{margin:22px 0 8px;font-size:16px}
+  p{margin:8px 0}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 24px;margin:14px 0}
+  table{width:100%;border-collapse:collapse;font-size:14px;background:#fff;border-radius:10px;overflow:hidden}
+  th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  th{background:#f0f2f5;font-weight:600;font-size:13.5px;color:#39424d}
+  tr:last-child td{border-bottom:none}
+  td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .badge{display:inline-block;padding:1px 8px;border-radius:6px;font-size:12px;font-weight:600;white-space:nowrap}
+  .p{background:var(--passbg);color:var(--pass)}
+  .f{background:var(--failbg);color:var(--fail)}
+  .w{background:var(--warnbg);color:var(--warn)}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:18px 0}
+  .kpi{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+  .kpi .v{font-size:26px;font-weight:700;line-height:1.2}
+  .kpi .l{font-size:12.5px;color:var(--muted);margin-top:2px}
+  .kpi.ok .v{color:var(--pass)} .kpi.bad .v{color:var(--fail)} .kpi.tot .v{color:#1f2937}
+  pre{background:#0f172a;color:#e2e8f0;padding:14px 16px;border-radius:10px;overflow:auto;
+    font:12.8px/1.65 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin:10px 0}
+  code{background:#eef1f5;padding:1px 5px;border-radius:4px;font:12.8px ui-monospace,Menlo,Consolas,monospace}
+  pre code{background:none;padding:0;color:inherit}
+  ul,ol{margin:8px 0 8px 22px;padding:0}
+  li{margin:5px 0}
+  .muted{color:var(--muted);font-size:13.5px}
+  .sev{font-weight:700;margin-right:6px}
+  .sev1{color:var(--fail)} .sev2{color:#c2410c} .sev3{color:var(--warn)}
+  .defect{border-left:4px solid var(--fail);background:#fff;border:1px solid var(--line);
+    border-left-width:4px;border-radius:10px;padding:18px 22px;margin:16px 0}
+  .defect.p2{border-left-color:#ea580c} .defect.p3{border-left-color:#d97706}
+  .defect h3{margin-top:0;font-size:16.5px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:720px){.grid2{grid-template-columns:1fr}}
+  footer{margin-top:44px;color:var(--muted);font-size:12.5px;text-align:center}
+  .tag{font-size:12px;background:#eef1f5;border-radius:5px;padding:1px 6px;color:#475569;margin-right:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>ShopXO Django 重构版 · 测试验证报告</h1>
+  <div class="sub">仓库 MiuAnAn/shopxo &nbsp;·&nbsp; 分支 django-refactor &nbsp;·&nbsp; 提交 0a4db76 &nbsp;·&nbsp; 仅验证，未推送/未提交</div>
+  <div class="meta">
+    <span>Python 3.13.5</span><span>Django 6.1.4</span><span>SQLite</span>
+    <span>执行日期 2026-12-31</span><span>测试工程师 · Team Agent</span>
+  </div>
+</header>
+
+<h2>一、结论摘要</h2>
+<div class="kpis">
+  <div class="kpi tot"><div class="v">179</div><div class="l">独立用例总数</div></div>
+  <div class="kpi ok"><div class="v">170</div><div class="l">通过（94.9%）</div></div>
+  <div class="kpi bad"><div class="v">9</div><div class="l">失败（归为 3 类缺陷）</div></div>
+  <div class="kpi ok"><div class="v">40 / 40</div><div class="l">自带冒烟测试通过</div></div>
+  <div class="kpi bad"><div class="v">P1</div><div class="l">最高缺陷等级</div></div>
+</div>
+
+<div class="card">
+<p><strong>总体判断：</strong>工程可按 README 一次性跑通（依赖安装 → <code>migrate</code> → <code>import_shopxo</code> → <code>seed_demo</code> → <code>runserver</code>），
+数据导入完整（5983 行 / 28 商品 / 766 分类 / 3447 地区 / 331 配置），迁移与模型一致（<code>makemigrations --check</code> 无变更）。
+注册登录、商品浏览、购物车、下单、支付（MockPay）、后台发货→收货→取消/关闭回滚、权限隔离等主链路<strong>功能正确</strong>，
+自带 <code>tools/smoke_test.py</code> 40 项全部通过。</p>
+<p><strong>但存在 3 类缺陷：</strong></p>
+<ul>
+  <li><span class="sev sev1">P1</span> 支付异步回调入口 <code>POST /pay/notify/&lt;payment&gt;/</code> 被 Django CSRF 中间件拦截（无 token 时 403），真实支付渠道的服务端回调必然失败——这是 README 明确给出的回调地址，属<strong>阻断级</strong>。</li>
+  <li><span class="sev sev2">P2</span> 7 个入口在收到非法查询参数（<code>page=abc</code>、<code>category_id=abc</code>、<code>min_price=abc</code> 等）时抛出未捕获异常，真实 HTTP 返回 <strong>500</strong>，且 DEBUG 打开时回显堆栈。</li>
+  <li><span class="sev sev3">P3</span> 下架商品详情页仍可访问并展示「加入购物车 / 立即购买」按钮，与原系统 <code>GoodsBuyButtonList</code> 的下架置灰规则不一致（下单最终会被服务层拦截，属体验偏差）。</li>
+</ul>
+<p><strong>另记录 2 项风险：</strong>下单阶段不预占/锁定库存，实测库存=1 时可创建 2 笔待付款订单并均支付成功（超卖 1 件）；支付回调无签名与金额校验（模拟网关设计所致，接入真实渠道需补齐）。</p>
+</div>
+
+<h2>二、被测对象与环境</h2>
+<table>
+  <tr><th style="width:170px">项目</th><th>内容</th></tr>
+  <tr><td>仓库 / 分支</td><td>https://github.com/MiuAnAn/shopxo &nbsp;·&nbsp; <code>django-refactor</code></td></tr>
+  <tr><td>提交</td><td><code>0a4db7679c03088b47a881e4ad5dc13a033545dc</code>（重构：ThinkPHP 电商系统完整迁移为 Django 工程）</td></tr>
+  <tr><td>本地工作分支</td><td><code>test/django-refactor</code>（由该提交创建，工作区干净，<strong>未提交、未推送</strong>）</td></tr>
+  <tr><td>运行环境</td><td>Python 3.13.5；Django 6.1.4（<code>requirements.txt</code> 约束 <code>&gt;=5.2,&lt;7.0</code>）；数据库 SQLite（<code>db.sqlite3</code>）</td></tr>
+  <tr><td>服务地址</td><td>http://localhost:8000 （前台 / 后台 / 接口同端口）</td></tr>
+  <tr><td>测试层次</td><td>① 自带 <code>tools/smoke_test.py</code>（Django test Client）② 独立 E2E 套件（179 项，Django test Client + 数据库断言）③ 真实 HTTP 验证（curl + Cookie/CSRF 全链路）</td></tr>
+</table>
+
+<h3>执行步骤（均已实际执行）</h3>
+<pre><code>python3 -m venv .venv &amp;&amp; pip install -r requirements.txt        # Django 6.1.4 安装成功
+python manage.py check                                         # System check identified no issues
+python manage.py migrate                                        # 11 个迁移全部 OK
+python manage.py import_shopxo                                  # 39 张表、5983 行，无报错
+python manage.py seed_demo                                      # 4 个支付方式 / demo / 地址 / 文章
+python manage.py makemigrations --check --dry-run               # No changes detected
+python manage.py runserver 0.0.0.0:8000                         # 首页/后台/接口均 200</code></pre>
+
+<h2>三、结果统计（按测试分组）</h2>
+<table>
+  <tr><th>分组</th><th class="num">用例</th><th class="num">通过</th><th class="num">失败</th><th>说明</th></tr>
+  <tr><td>1. 环境与数据</td><td class="num">9</td><td class="num">9</td><td class="num">0</td><td>建表、导入行数、密码算法兼容</td></tr>
+  <tr><td>2. 注册登录</td><td class="num">20</td><td class="num">20</td><td class="num">0</td><td>注册校验、登录/登出、禁用、接口侧</td></tr>
+  <tr><td>3. 商品浏览</td><td class="num">29</td><td class="num">22</td><td class="num"><span class="badge f">7</span></td><td>列表/分类/搜索/详情/排序 + 非法参数（D-02）</td></tr>
+  <tr><td>4. 购物车</td><td class="num">15</td><td class="num">15</td><td class="num">0</td><td>增删改、库存/限购、多规格组合</td></tr>
+  <tr><td>5. 下单</td><td class="num">23</td><td class="num">23</td><td class="num">0</td><td>校验、快照、0 元单、多规格（含超卖观察）</td></tr>
+  <tr><td>6. 支付回调</td><td class="num">19</td><td class="num">19</td><td class="num">0</td><td>发起/回调/幂等/库存/消息</td></tr>
+  <tr><td>7. 后台管理与发货</td><td class="num">36</td><td class="num">36</td><td class="num">0</td><td>后台全模块 + 状态机 + 库存回滚</td></tr>
+  <tr><td>8. 用户中心</td><td class="num">16</td><td class="num">16</td><td class="num">0</td><td>地址 CRUD、收藏、订单筛选、改密</td></tr>
+  <tr><td>9. 安全与权限</td><td class="num">12</td><td class="num">10</td><td class="num"><span class="badge f">2</span></td><td>越权、CSRF、站点开关（含 D-01）</td></tr>
+  <tr><th>合计</th><th class="num">179</th><th class="num">170</th><th class="num">9</th><th>—</th></tr>
+</table>
+<p class="muted">真实 HTTP 补充验证（curl）：首页 200、接口 200、登录 302、加购 code=0、结算 200、下单 302→<code>/order/pay/31/</code>、收银台 200、回调 302→结果页、订单详情 <code>status=2 待发货 / pay_status=1</code>、重复回调 <code>code=0 支付成功</code>、后台登录 302、后台发货 302、用户收货后 <code>status=4 已完成</code>。</p>
+
+<h2>四、通过项（关键链路）</h2>
+<div class="grid2">
+<div class="card">
+<h3>注册 / 登录</h3>
+<ul>
+  <li>注册成功跳转、自动登录；密码存储为 <code>md5(salt+明文)</code>，与原库兼容（demo / admin 均可直接登录）</li>
+  <li>重复账号、两次密码不一致、密码 &lt;6 位均被拒绝并回显对应提示</li>
+  <li>错误密码「密码错误」、不存在账号「帐号不存在」、禁用账号「帐号已被禁用」</li>
+  <li>登出后用户中心跳转登录页（带 <code>referer</code>）；接口侧未登录统一返回 <code>-100</code></li>
+</ul>
+</div>
+<div class="card">
+<h3>商品浏览</h3>
+<ul>
+  <li>首页/分类/分类详情/搜索命中/搜索无结果/品牌/文章均 200；不存在的分类与商品 404</li>
+  <li>接口分页（<code>page_size</code>）、价格升序、销量降序排序结果正确</li>
+  <li>下架商品不出现在列表、不能加入购物车（服务层 <code>is_shelves</code> 拦截）</li>
+</ul>
+</div>
+<div class="card">
+<h3>购物车</h3>
+<ul>
+  <li>同商品同规格累加；超库存、数量 0、不存在商品均被拒绝</li>
+  <li>改数量生效且受库存约束；价格随规格基础值变价实时刷新（符合 README 规则）</li>
+  <li>多规格：未选规格「请选择商品规格」、错误组合「商品规格不存在」、正确组合可加购</li>
+  <li>删除生效；商品下架后购物车标记「已下架」失效</li>
+</ul>
+</div>
+<div class="card">
+<h3>下单</h3>
+<ul>
+  <li>无地址 / 未选支付方式 / 库存不足均被拦截；库存以规格基础值下单前重新校验</li>
+  <li>订单号 = 14 位时间 + 6 位随机；初始状态 1 待付款、<code>pay_status=0</code>；金额 = 规格价 × 数量</li>
+  <li>写入 <code>sxo_order_address</code> 地址快照、<code>sxo_order_status_history</code>；下单后清空购物车</li>
+  <li>0 元订单直接进入 2 待发货且视为已支付，跳转支付结果页；多规格订单明细保留规格快照</li>
+</ul>
+</div>
+<div class="card">
+<h3>支付回调</h3>
+<ul>
+  <li>发起支付生成 <code>sxo_pay_log</code> 并跳转收银台；回调后订单 → 2 待发货、<code>pay_status=1</code>、日志 → 已支付</li>
+  <li>规格库存与商品总库存同步扣减 1，写入 <code>sxo_order_goods_inventory_log</code>；写状态历史与站内消息</li>
+  <li>重复回调幂等：再次回调返回成功、不再扣库存、状态不变；非法 <code>log_no</code> 被拒绝；已支付订单不可再次发起支付</li>
+</ul>
+</div>
+<div class="card">
+<h3>后台管理与发货</h3>
+<ul>
+  <li>未登录跳转 <code>/admin/login</code>；错误密码 / 不存在账号提示正确；普通用户无法进入后台</li>
+  <li>仪表盘、商品、分类、品牌、订单、用户、支付方式、文章、设置 9 个页面均 200</li>
+  <li>状态机：待付款不能发货；发货 → 3 待收货并写快递单；用户收货 → 4 已完成</li>
+  <li>扣减规则=支付成功时，发货不重复扣库存；关闭已支付订单 → 6 且库存准确回滚；取消未付款订单 → 5 且不可重复取消</li>
+  <li>线下收款确认 → 已支付/待发货；商品上下架、用户启停、支付方式启停、站点设置保存均生效</li>
+</ul>
+</div>
+</div>
+
+<h2>五、失败项详情与修复建议</h2>
+
+<div class="defect">
+<h3><span class="sev sev1">D-01（P1）</span>支付异步回调 <code>POST /pay/notify/&lt;payment&gt;/</code> 被 CSRF 拦截</h3>
+<p><span class="tag">影响链路</span>支付回调 → 订单状态 / 库存 / 消息（真实渠道接入）</p>
+<table>
+  <tr><th style="width:110px">现象</th><td>无 Cookie、无 CSRF token 的第三方服务器回调返回 <strong>403</strong>「CSRF 校验失败，请返回上一页刷新后重试」，订单停留在待付款。</td></tr>
+  <tr><th>复现</th><td>
+<pre><code># 1) 浏览器侧下单并进入收银台，拿到一个未支付的 log_no
+# 2) 模拟第三方服务器回调（不携带任何会话与 token）
+curl -i -X POST http://127.0.0.1:8000/pay/notify/MockPay/ \
+     -d "log_no=&lt;未支付 log_no&gt;&trade_no=SERVERTOX"
+# 实测：HTTP/1.1 403 Forbidden  CSRF 校验失败
+# 对照：同一回调走接口路由则成功
+curl -X POST http://127.0.0.1:8000/api/pay/notify/MockPay/ \
+     -d "log_no=&lt;log_no&gt;&trade_no=SERVERTOX"
+# 返回 {"code": 0, "msg": "支付成功", "data": null}
+</code></pre>
+  </td></tr>
+  <tr><th>根因</th><td><code>apps/order/views.py</code> 第 139–140 行仅加了 <code>@require_POST</code>，未 <code>@csrf_exempt</code>；Django <code>CsrfViewMiddleware</code> 对无 token 的 POST 直接拒绝。同文件 <code>apps/api/views.py</code> 的 <code>pay_notify</code>（第 364 行）已有 <code>@csrf_exempt</code>，因此仅 page 路由不可用。</td></tr>
+  <tr><th>影响</th><td>README 第 111/121 行明确把 <code>POST /pay/notify/&lt;payment&gt;/</code> 作为回调地址；真实支付渠道（支付宝/微信）的服务端通知无法携带 CSRF token，接入后将<strong>全部 403</strong>，订单不会转「待发货」、库存不扣减、站内消息不发送。当前只有 MockPay 收银台（浏览器表单自带 <code>{% csrf_token %}</code>）与 <code>/api/pay/notify/</code> 能跑通，属于「自测通过、上线即挂」的隐患。</td></tr>
+  <tr><th>修复建议</th><td>
+<ol>
+  <li>给该视图单独加豁免：<code>from django.views.decorators.csrf import csrf_exempt</code>，在 <code>apps/order/views.py::pay_notify</code> 上叠加 <code>@csrf_exempt</code>（只豁免回调，不要全局关闭）。</li>
+  <li>豁免后必须补渠道校验：验签（<code>services/pay.py::BaseGateway</code> 增加 <code>verify(params)-&gt;bool</code>）、校验回调金额与 <code>pay_log.total_price</code> 一致、校验 <code>pay_log.payment</code> 与 URL 段一致（当前 <code>pay_notify</code> 会回落到 <code>pay_log.payment</code>，等于忽略 URL 段）。</li>
+  <li>回调统一返回 <code>{"code":0,"msg":"success"}</code> 文本/JSON 给网关，页面跳转与回调应答分离。</li>
+  <li>回归用例：<code>Client(enforce_csrf_checks=True).post("/pay/notify/MockPay/", {...})</code> 断言不为 403。</li>
+</ol>
+  </td></tr>
+</table>
+</div>
+
+<div class="defect p2">
+<h3><span class="sev sev2">D-02（P2）</span>7 个入口非法查询参数未校验，真实 HTTP 返回 500</h3>
+<p><span class="tag">影响链路</span>商品浏览 / 接口健壮性 / 错误处理</p>
+<table>
+  <tr><th style="width:110px">现象</th><td>构造非数字参数即触发未捕获异常，生产表现为 500（DEBUG 打开时页面回显完整堆栈与代码行）。</td></tr>
+  <tr><th>复现</th><td>
+<pre><code>for u in "/category/?category_id=abc" "/brand/?brand_id=abc" \
+         "/api/goods/list/?page=abc" "/api/goods/list/?page_size=abc" \
+         "/api/goods/list/?category_id=abc" "/api/goods/list/?min_price=abc" ; do
+  echo "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000$u)  $u"
+done
+# 实测全部 500（/api/order/list/?page=abc 在已登录会话下同样 500）</code></pre>
+  </td></tr>
+  <tr><th>根因（逐处）</th><td>
+    <ul>
+      <li><code>apps/goods/views.py:50</code> — <code>int(category_id)</code></li>
+      <li><code>services/goods.py:107</code> — <code>int(brand_id)</code></li>
+      <li><code>services/goods.py:116/118</code> — <code>Decimal(str(min_price))</code> 抛 <code>decimal.InvalidOperation</code></li>
+      <li><code>apps/api/views.py:86-87</code> — <code>int(params.get("page"))</code> / <code>int(page_size)</code></li>
+      <li><code>apps/api/views.py:281</code> — <code>int(params.get("page"))</code>（order_list）</li>
+    </ul>
+    注意：分页工具 <code>services/common.py::paginate</code> 本身已做 <code>try/except</code> 容错，但 API 层在调用前先做了裸 <code>int()</code>，绕过了容错。
+  </td></tr>
+  <tr><th>影响</th><td>任意人拼 URL 即可打出 500（可被用于刷错误日志 <code>sxo_error_log</code>、放大日志量）；接口调用方（小程序/APP）拿到的是 HTML 500 而非统一 <code>{code,msg,data}</code>，破坏接口契约；DEBUG 默认开启时堆栈外泄暴露路径与源码片段。</td></tr>
+  <tr><th>修复建议</th><td>
+<ol>
+  <li>在 <code>services/common.py</code> 增加 <code>def to_int(value, default=0)</code> 与 <code>def to_decimal_like(value)</code>，统一容错，禁止视图层裸 <code>int()/Decimal()</code>。</li>
+  <li><code>apps/api/views.py</code>：分页直接交给 <code>paginate</code>（已容错），<code>goods_list</code> 去掉预转换；非法 <code>category_id/min_price</code> 返回 <code>fail("参数有误", -1)</code>。</li>
+  <li><code>apps/goods/views.py::category / brand_list</code>：非数字 id 直接 <code>render 404</code> 或忽略该筛选条件。</li>
+  <li><code>services/goods.py::goods_queryset</code> 对 <code>brand_id/min_price/max_price</code> 做 <code>try</code> 包裹，解析失败则忽略条件。</li>
+  <li>生产必须 <code>SHOPXO_DEBUG=0</code>，并让 <code>handler500</code> 对 <code>/api/</code> 返回 JSON。</li>
+</ol>
+  </td></tr>
+</table>
+</div>
+
+<div class="defect p3">
+<h3><span class="sev sev4 sev3">D-03（P3）</span>下架商品详情页仍展示「加入购物车 / 立即购买」</h3>
+<table>
+  <tr><th style="width:110px">现象</th><td><code>/goods/&lt;下架商品id&gt;/</code> 返回 200，页面正常渲染并包含「加入购物车」「立即购买」按钮，无任何下架提示；点击后会在结算/加购阶段被服务层拦截（「商品不存在或已下架」/「商品已下架」）。</td></tr>
+  <tr><th>复现</th><td>
+<pre><code># 后台把商品 1 下架（is_shelves=0）后访问详情页
+curl -s -b c.jar http://127.0.0.1:8000/goods/1/ | grep -c "加入购物车"   # 结果 1
+# 加购则被正确拒绝
+curl -s -b c.jar -H "X-Requested-With: XMLHttpRequest" -X POST \
+  http://127.0.0.1:8000/cart/add/ -d "goods_id=1&stock=1&spec=[]"
+# {"code": -2, "msg": "商品不存在或已下架"}</code></pre>
+  </td></tr>
+  <tr><th>对照原型</th><td><code>legacy/app/service/GoodsService.php:3535</code> <code>GoodsBuyButtonList()</code>：<code>is_shelves != 1</code> 时置 <code>error = goods_already_shelves_title</code> 并<strong>不生成任何购买按钮</strong>。Django 版 <code>services/goods.py::goods_detail</code> 与 <code>templates/goods_detail.html</code> 未做该判断。</td></tr>
+  <tr><th>影响</th><td>非阻断：下单链路有兜底校验，不会产生脏订单。但用户可进入下架商品详情、加购后才被拒绝，体验落差；与「保持原系统业务规则一致」的重构目标存在偏差；对 SEO/分享链接也不友好。</td></tr>
+  <tr><th>修复建议</th><td>
+<ol>
+  <li><code>services/goods.py::goods_detail</code> 返回值增加 <code>is_shelves</code> / <code>buy_disabled</code>（或直接对 <code>is_shelves != 1</code> 返回提示态数据）。</li>
+  <li>模板 <code>templates/goods_detail.html</code>：<code>buy_disabled</code> 时隐藏购买区，展示「商品已下架」提示（文案沿用原系统 <code>goods_already_shelves_title</code>）。</li>
+  <li>接口 <code>/api/goods/detail/</code> 对下架商品返回 <code>code=-2</code>「商品已下架」，或在 data 中带 <code>is_shelves</code> 供端上判断。</li>
+  <li>回归用例：下架商品详情页断言不含「加入购物车 / 立即购买」。</li>
+</ol>
+  </td></tr>
+</table>
+</div>
+
+<h2>六、风险与观察（非失败项，已验证现状）</h2>
+<table>
+  <tr><th style="width:70px">编号</th><th style="width:220px">项目</th><th>实测情况与建议</th></tr>
+  <tr>
+    <td><span class="badge w">R-01</span></td>
+    <td>下单不预占库存，存在超卖窗口</td>
+    <td>建库存=1 的商品，连续提交 2 笔各 1 件的订单（均通过校验、均为待付款），再依次支付，两单最终均为「待发货」，<code>spec_base.inventory</code> 与 <code>goods.inventory</code> 被压到 0 —— <strong>卖出 2 件、库存仅 1 件</strong>。原系统在「扣减规则=支付成功」下窗口相同，属既有设计而非本次重构回归。<br>
+    建议：<code>services/order.py::inventory_deduct</code> 内对 <code>GoodsSpecBase</code> 使用 <code>select_for_update()</code> 并在行锁内重新校验余量；或下单时预占（冻结）库存，取消/关闭释放。</td>
+  </tr>
+  <tr>
+    <td><span class="badge w">R-02</span></td>
+    <td>回调无签名 / 金额 / 渠道一致性校验</td>
+    <td><code>services/pay.py::pay_notify</code> 直接用 <code>log_no</code> 命中日志即置为已支付，未验签、未比对金额；且 <code>GATEWAYS.get(payment_code) or GATEWAYS.get(pay_log.payment)</code> 会在 URL 段错误时回落到日志里的渠道。模拟网关可接受，接真实渠道前必须补齐。</td>
+  </tr>
+  <tr>
+    <td><span class="badge w">R-03</span></td>
+    <td>重复发起支付产生多条支付日志</td>
+    <td>同一笔待付款订单多次提交支付页会各自生成一条 <code>sxo_pay_log</code>（实测 <code>/api/pay/index/</code> 连续两次均返回成功）。订单层幂等正确（只有第一条回调生效），但孤儿日志不会清理。建议复用未支付的日志或标记作废。</td>
+  </tr>
+  <tr>
+    <td><span class="badge w">R-04</span></td>
+    <td>DEBUG 默认开启</td>
+    <td><code>shopxo/settings.py</code> 中 <code>SHOPXO_DEBUG</code> 默认 <code>True</code>；结合 D-02，任何 500 都会回显堆栈与源码片段。部署时必须显式置 0。</td>
+  </tr>
+  <tr>
+    <td><span class="badge w">R-05</span></td>
+    <td>0 元订单判定</td>
+    <td>金额 ≤ 0 的订单不选支付方式也可提交，直接置 <code>status=2 / pay_status=1</code>。与 README 描述一致；需确保后台建 0 元商品时是有意行为（当前无「仅限活动商品」限制）。</td>
+  </tr>
+</table>
+
+<h2>七、覆盖范围与未覆盖说明</h2>
+<div class="grid2">
+<div class="card">
+<h3>已覆盖</h3>
+<ul>
+  <li>环境：依赖安装、<code>check</code>、<code>migrate</code>、<code>import_shopxo</code>、<code>seed_demo</code>、迁移与模型一致性</li>
+  <li>注册登录：注册校验 4 类、登录/登出/禁用、接口注册登录、<code>-100</code> 拦截</li>
+  <li>商品浏览：列表/分类树/分类详情/搜索（命中/空）/详情/品牌/文章、排序、分页、下架可见性、404</li>
+  <li>购物车：加购/累加/改量/删除、库存与限购、变价刷新、多规格组合、下架失效</li>
+  <li>下单：地址与支付方式校验、库存复核、金额与订单号、地址快照、状态历史、购物车清理、0 元单、多规格快照</li>
+  <li>支付：发起、收银台、回调、幂等、库存与日志、站内消息、非法单号、重复支付</li>
+  <li>后台：9 个页面、订单状态机（确认/发货/取消/关闭/线下收款）、商品上下架、用户启停、支付启停、站点设置</li>
+  <li>用户中心：地址 CRUD 与默认唯一、收藏、订单筛选、消息、资料、改密</li>
+  <li>安全：水平越权（他人订单 404）、垂直越权（用户进后台）、CSRF、站点关闭 503</li>
+</ul>
+</div>
+<div class="card">
+<h3>未覆盖 / 限制</h3>
+<ul>
+  <li>仅验证 SQLite；MySQL 切换路径（<code>SHOPXO_DB_ENGINE=mysql</code> + <code>mysqlclient</code>）未实测</li>
+  <li>真实支付渠道（支付宝/微信）、短信/邮件验证码、小程序/APP 端未接入，无法验证</li>
+  <li>未做并发压测与性能基线（超卖结论来自串行逻辑验证，非并发压测）</li>
+  <li>README 声明未迁移的模块（插件市场、多语言、DIY 装修可视化、售后/退款工单、数据导出）未纳入用例</li>
+  <li>UI 层只验证了 HTTP 状态码与关键 DOM 文本，未做像素级/响应式回归</li>
+  <li>测试在真实 <code>db.sqlite3</code> 上执行：新增 <code>ZZQA*</code> 测试商品已软删除，测试订单（如 id 31、32）保留在库中；重跑用例会继续累加订单</li>
+</ul>
+</div>
+</div>
+
+<h2>八、复验方式</h2>
+<div class="card">
+<p>修复后在项目根目录执行以下两条即可复验（同一数据库可直接复用，用例自带夹具与自增后缀，不冲突）：</p>
+<pre><code>python tools/smoke_test.py        # 自带冒烟：预期 40 项全部 PASS
+python qa/e2e_test.py             # 独立 E2E：预期 179 项全部 PASS（当前 170/179）
+                                  # 结果明细写入 /tmp/shopxo_test_results.json</code></pre>
+<p class="muted">本次独立套件覆盖 9 个分组、179 条断言，断言维度包含 HTTP 状态码、业务 <code>code</code>、ORM 落库字段、库存/状态机迁移、权限与 CSRF。P1 修复后请重点回归「第三方服务器无 token 回调」这一条。</p>
+</div>
+
+<footer>
+ShopXO Django 重构版测试验证报告 · 生成于 2026-12-31 · 仅验证，未对仓库做任何提交或推送
+</footer>
+</div>
+</body>
+</html>
