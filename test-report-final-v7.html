@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShopXO Django 重构版 最终复验报告（343662413）</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --card:#fff; --ink:#1b1f24; --muted:#5b6572; --line:#e3e7ec;
+    --pass:#12805c; --passbg:#e6f5ef; --fail:#b3261e; --failbg:#fdecea;
+    --warn:#8a5a00; --warnbg:#fff4dc; --info:#1d4ed8; --infobg:#e8efff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:15px/1.75 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}
+  .wrap{max-width:1100px;margin:0 auto;padding:40px 24px 80px}
+  header{background:linear-gradient(135deg,#4a1d1d,#8a2f2f);color:#fff;border-radius:14px;padding:32px 34px}
+  header h1{margin:0 0 6px;font-size:26px;letter-spacing:.3px}
+  header .sub{color:#f0d6d6;font-size:14px}
+  header .meta{margin-top:18px;display:flex;flex-wrap:wrap;gap:10px}
+  header .meta span{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.18);
+    padding:4px 10px;border-radius:999px;font-size:12.5px;color:#f7ecec}
+  h2{margin:38px 0 14px;font-size:19px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  h3{margin:22px 0 8px;font-size:16px}
+  p{margin:8px 0}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 24px;margin:14px 0}
+  table{width:100%;border-collapse:collapse;font-size:14px;background:#fff;border-radius:10px;overflow:hidden}
+  th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  th{background:#f0f2f5;font-weight:600;font-size:13.5px;color:#39424d}
+  tr:last-child td{border-bottom:none}
+  td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .badge{display:inline-block;padding:1px 8px;border-radius:6px;font-size:12px;font-weight:600;white-space:nowrap}
+  .p{background:var(--passbg);color:var(--pass)} .f{background:var(--failbg);color:var(--fail)}
+  .w{background:var(--warnbg);color:var(--warn)} .i{background:var(--infobg);color:var(--info)}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));gap:12px;margin:18px 0}
+  .kpi{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+  .kpi .v{font-size:25px;font-weight:700;line-height:1.2}
+  .kpi .l{font-size:12.5px;color:var(--muted);margin-top:2px}
+  .kpi.ok .v{color:var(--pass)} .kpi.bad .v{color:var(--fail)} .kpi.tot .v{color:#1f2937} .kpi.inf .v{color:var(--info)}
+  pre{background:#0f172a;color:#e2e8f0;padding:14px 16px;border-radius:10px;overflow:auto;
+    font:12.8px/1.65 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin:10px 0}
+  code{background:#eef1f5;padding:1px 5px;border-radius:4px;font:12.8px ui-monospace,Menlo,Consolas,monospace}
+  pre code{background:none;padding:0;color:inherit}
+  ul,ol{margin:8px 0 8px 22px;padding:0} li{margin:5px 0}
+  .muted{color:var(--muted);font-size:13.5px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:760px){.grid2{grid-template-columns:1fr}}
+  .box{border-left:4px solid var(--pass);background:#fff;border:1px solid var(--line);border-left-width:4px;
+    border-radius:10px;padding:16px 20px;margin:14px 0}
+  .box.warn{border-left-color:#d97706} .box.bad{border-left-color:#b3261e}
+  .box h3{margin-top:0;font-size:16px}
+  footer{margin-top:44px;color:var(--muted);font-size:12.5px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>ShopXO Django 重构版 · 最终复验报告（H-1~H-6 修复验证）</h1>
+  <div class="sub">共享 bundle <code>/home/trae/shopxo/django-refactor.bundle</code> · HEAD <strong>343662413</strong>（在 6db21b004 之后 5 个提交）· 仅验证，未推送、未提交</div>
+  <div class="meta">
+    <span>Python 3.13.5</span><span>Django 6.1.4</span><span>bleach 6.3.0</span>
+    <span>DEBUG=0 生产模式</span><span>执行日期 2026-12-31</span>
+  </div>
+</header>
+
+<h2>一、结论摘要</h2>
+<div class="kpis">
+  <div class="kpi tot"><div class="v">408</div><div class="l">独立 E2E 用例（28 组，上轮 383）</div></div>
+  <div class="kpi bad"><div class="v">407 / 408</div><div class="l">通过 / 失败 1 项（D-06）</div></div>
+  <div class="kpi ok"><div class="v">299</div><div class="l">自带冒烟测试通过（0 失败）</div></div>
+  <div class="kpi bad"><div class="v">41 / 42</div><div class="l">真实 HTTP 通过 / 失败 1 项（同一缺陷）</div></div>
+  <div class="kpi inf"><div class="v">5 / 6</div><div class="l">重点项完全通过（XSS 有 1 处缺口）</div></div>
+  <div class="kpi bad"><div class="v">1</div><div class="l">新发现缺陷 D-06（P2）</div></div>
+</div>
+
+<div class="box bad">
+<h3>总体判断：H-1 / H-2 / H-4 / H-5 / H-6 全部修复到位；H-3 仍有一处漏清洗</h3>
+<ul>
+  <li><strong>H-1 注册后 session key 变化</strong> <span class="badge p">通过</span>：注册即登录调用 <code>cycle_key()</code>；HTTP 复验用「预置 session 固定」验证，session id <code>chnv39ew → gvkl5c8l</code>，旧 session 记录被删除，新会话写入 <code>user_id</code>。</li>
+  <li><strong>H-2 SHOPXO_REDIS_URL 缺包启动报错</strong> <span class="badge p">通过</span>：配置 Redis 但未装 <code>redis</code> 时 <code>manage.py check</code> 退出码 1，抛出 <code>ImproperlyConfigured</code>，信息含「pip install redis」与配置键名；未配置 REDIS_URL 时启动不受影响。</li>
+  <li><strong>H-3 富文本 XSS 清洗</strong> <span class="badge f">部分通过</span>：API 商品详情、DIY（html / notice 组件）、自定义页面、页脚版权均已清洗；<strong>但默认首页的「站点公告」仍原样输出未清洗富文本</strong>（见第九章 D-06）。</li>
+  <li><strong>H-4 自定义页匿名计数不变</strong> <span class="badge p">通过</span>：匿名访问 2~3 次 <code>access_count</code> 保持 0，登录访问后变为 1；商品、文章的计数口径同样正确。</li>
+  <li><strong>H-5 / H-6 文档修正</strong> <span class="badge p">通过</span>：README 已补口令割接与 <code>migrate</code> 提示、<code>check --deploy</code> 的 W001 告警说明、Python ≥ 3.12 要求、Nginx HTTPS 示例及 <code>SHOPXO_HTTPS</code> / <code>SHOPXO_CSRF_TRUSTED_ORIGINS</code> 说明。</li>
+</ul>
+<p>历轮 R-1~R-8、N-01~N-08、O-02~O-10、D-05 与更早的 D-01/D-02/D-03、R-01/R-02 断言全部保持通过，本轮无功能回归。</p>
+</div>
+
+<h2>二、本轮变更（6db21b004 → 343662413，5 个提交）</h2>
+<table>
+  <tr><th style="width:104px">提交</th><th>要点</th><th style="width:220px">主要文件</th></tr>
+  <tr><td><code>083de263a</code></td><td>H-1 注册即登录 <code>cycle_key()</code>；H-2 配置 REDIS_URL 但缺 redis 包时启动即失败（<code>ImproperlyConfigured</code>）</td><td><code>services/user.py</code><br><code>shopxo/settings.py</code></td></tr>
+  <tr><td><code>cd0a93fa1</code></td><td>H-3/H-4 富文本清洗覆盖 API / DIY / 自定义页 / 公告版权；自定义页访问量仅登录用户累加</td><td><code>services/goods.py</code><br><code>services/design.py</code><br><code>apps/core/context_processors.py</code><br><code>apps/design/views.py</code></td></tr>
+  <tr><td><code>343662413</code></td><td>清理商品详情页重复清洗（下沉到 <code>services/goods.goods_detail</code>，页面与 API 共用）</td><td><code>apps/goods/views.py</code><br><code>services/goods.py</code></td></tr>
+  <tr><td><code>01b4498f1</code></td><td>H-5/H-6 README：割接提示、<code>check --deploy</code> 告警说明、Python 版本、Nginx HTTPS</td><td><code>README.md</code></td></tr>
+  <tr><td><code>d7e3b707e</code></td><td>冒烟回归断言：注册 cycle_key、Redis 启动失败、各富文本入口、自定义页计数</td><td><code>tools/smoke_test.py</code></td></tr>
+</table>
+
+<h2>三、环境与初始化</h2>
+<table>
+  <tr><th style="width:170px">项目</th><th>内容</th></tr>
+  <tr><td>分支 / 提交</td><td>本地 <code>test/django-refactor-v7</code> = <code>343662413</code>；仅 <code>qa/</code> 为未跟踪测试文件，<strong>无提交、无推送</strong></td></tr>
+  <tr><td>依赖</td><td>Django 6.1.4 / cryptography 49.0.0 / bleach 6.3.0 / qrcode 8.2 / Pillow 13.0.0（均为锁定版本，已安装一致）</td></tr>
+  <tr><td>数据库</td><td><code>migrate</code> 无待应用迁移；<code>check</code> 仅 2 条 <code>shopxo.W001</code>（渠道未配置，预期）；<code>makemigrations --check</code> 无变更</td></tr>
+  <tr><td>运行模式</td><td>E2E 与 HTTP 使用 <code>SHOPXO_DEBUG=0</code>；冒烟脚本按约定 <code>SHOPXO_DEBUG=1</code></td></tr>
+</table>
+
+<h2>四、结果统计</h2>
+<h3>独立 E2E 套件（qa/e2e_test.py，408 项 / 28 组）</h3>
+<table>
+  <tr><th>分组</th><th style="width:70px">用例</th><th style="width:70px">失败</th><th>说明</th></tr>
+  <tr><td>1~9 基础链路（环境/注册登录/商品/购物车/下单/支付/后台/用户中心/安全）</td><td class="num">198</td><td class="num">0</td><td>全部通过（含口令兼容、CSRF 403、防超卖等历史回归）</td></tr>
+  <tr><td>10~20 历轮专项（R-1~R-8、N-01~N-06、O-03/O-06/O-07/O-08/O-10、D-05）</td><td class="num">131</td><td class="num">0</td><td>全部通过</td></tr>
+  <tr><td>21 <span class="badge i">N-07</span> 收银台状态拦截</td><td class="num">8</td><td class="num">0</td><td>待支付 200 / 已支付 403 / 已关闭 403</td></tr>
+  <tr><td>22 <span class="badge i">O-06</span> 二维码降级</td><td class="num">3</td><td class="num">0</td><td>正常 PNG / PIL 缺失 503 / qrcode 缺失 503</td></tr>
+  <tr><td>23~27 <span class="badge i">H-1~H-5</span>（上轮）</td><td class="num">56</td><td class="num">0</td><td>口令升级、匿名不写库、登录轮换、富文本、依赖锁定</td></tr>
+  <tr><td>28 <span class="badge w">H-1~H-6</span>（本轮）</td><td class="num">12</td><td class="num">1</td><td>注册轮换、Redis 启动失败、多入口 XSS、自定义页计数、文档</td></tr>
+  <tr><th>合计</th><th class="num">408</th><th class="num">1</th><th>失败项：默认首页站点公告未清洗（D-06）</th></tr>
+</table>
+
+<h3>自带冒烟测试（tools/smoke_test.py，31 组）</h3>
+<table>
+  <tr><th>指标</th><th style="width:110px">上轮</th><th style="width:110px">本轮</th><th>说明</th></tr>
+  <tr><td>断言通过</td><td class="num">291</td><td class="num">299</td><td>新增 8 条：注册 cycle_key、Redis 启动失败、API/DIY 富文本、自定义页计数</td></tr>
+  <tr><td>断言失败</td><td class="num">0</td><td class="num">0</td><td>「全部检查通过 ✅」（冒烟未覆盖默认首页公告入口，故未暴露 D-06）</td></tr>
+</table>
+
+<h2>五、指定重点项逐条复验</h2>
+
+<h3><span class="badge p">H-1 通过</span> 注册后 session key 变化</h3>
+<ul>
+  <li>E2E：先向会话写入标记并保存（<code>pre_login</code>），再提交注册 → session key 变化、旧 session 记录被删除、<code>user_id</code> 写入、可直接访问用户中心。</li>
+  <li>HTTP：以预置 session 模拟会话固定，<code>POST /user/register/</code> 返回 302，session id <code>chnv39ew… → gvkl5c8l…</code>。</li>
+</ul>
+
+<h3><span class="badge p">H-2 通过</span> SHOPXO_REDIS_URL 缺包时启动报错</h3>
+<ul>
+  <li>环境未安装 <code>redis</code>；设置 <code>SHOPXO_REDIS_URL=redis://127.0.0.1:6379/0</code> 执行 <code>manage.py check</code> → <strong>退出码 1</strong>，输出：</li>
+</ul>
+<pre><code>django.core.exceptions.ImproperlyConfigured: 已设置 SHOPXO_REDIS_URL，但未安装 redis 依赖：
+请执行 pip install redis（或移除 SHOPXO_REDIS_URL 使用本地内存缓存）</code></pre>
+<ul>
+  <li>移除该环境变量后 <code>check</code> 正常（0 error），不影响本地内存缓存模式。</li>
+</ul>
+
+<h3><span class="badge f">H-3 部分通过</span> API / DIY / 自定义页无 XSS（默认首页公告仍有缺口）</h3>
+<table>
+  <tr><th style="width:250px">入口</th><th style="width:96px">结果</th><th>证据</th></tr>
+  <tr><td>API <code>/api/goods/detail/</code>（内容来自 <code>services/goods.goods_detail</code>）</td><td><span class="badge p">已清洗</span></td><td>响应中无 <code>alert(1)/alert(2)/onerror</code>，保留 <code>&lt;p&gt;ok&lt;/p&gt;</code></td></tr>
+  <tr><td>页面商品详情（服务层统一清洗，无重复逻辑）</td><td><span class="badge p">已清洗</span></td><td>页面无脚本与事件属性</td></tr>
+  <tr><td>DIY <code>html</code> 组件</td><td><span class="badge p">已清洗</span></td><td><code>block["content"]</code> 仅剩安全标签（<code>block["data"]</code> 保留原始入参，模板只渲染 content）</td></tr>
+  <tr><td>DIY <code>notice</code> 组件</td><td><span class="badge p">已清洗</span></td><td><code>block["text"]</code> 无脚本、保留正文</td></tr>
+  <tr><td>自定义页面 <code>/page/&lt;id&gt;/</code></td><td><span class="badge p">已清洗</span></td><td><code>html_content</code> 输出前白名单过滤</td></tr>
+  <tr><td>页脚版权 <code>site.copyright</code></td><td><span class="badge p">已清洗</span></td><td>context_processor <code>_rich()</code> 生效</td></tr>
+  <tr><td><strong>默认首页站点公告 <code>notice</code></strong></td><td><span class="badge f">未清洗</span></td><td>页面输出 <code>&lt;p onclick="alert(1)"&gt;…&lt;script&gt;alert(2)&lt;/script&gt;</code>（详见 D-06）</td></tr>
+</table>
+
+<h3><span class="badge p">H-4 通过</span> 自定义页匿名计数不变</h3>
+<ul>
+  <li>匿名访问自定义页 3 次：<code>access_count</code> 保持 0。</li>
+  <li>登录用户访问 1 次：<code>access_count</code> = 1。</li>
+  <li>商品与文章统计口径一致（匿名 0，登录 +1），与上一轮 H-2 结论一致。</li>
+</ul>
+
+<h3><span class="badge p">H-5 / H-6 通过</span> 文档修正</h3>
+<ul>
+  <li>README 含口令割接说明（首次登录透明升级为 PBKDF2、不可逆、不做 trim）与 <code>migrate</code> 铺垫命令。</li>
+  <li>README 说明 <code>check --deploy</code> 的期望结果与 2 条 <code>shopxo.W001</code> 告警含义。</li>
+  <li>README 写明 Python ≥ 3.12（当前 3.13 + Django 6.1.4），并给出 Nginx <code>listen 443 ssl</code>、证书、TLS 版本示例及 <code>SHOPXO_HTTPS</code>、<code>SHOPXO_CSRF_TRUSTED_ORIGINS</code> 配置说明。</li>
+</ul>
+
+<h2>六、真实 HTTP 复验（DEBUG=0，42 项）</h2>
+<table>
+  <tr><th style="width:300px">步骤</th><th style="width:92px">结果</th><th>证据</th></tr>
+  <tr><td>首页 / 商品详情 / 匿名浏览不写库</td><td>200 / 不写库</td><td><code>access_count 6171→6171</code></td></tr>
+  <tr><td>N-01 / R-3（CSRF Token、无 token 403）</td><td>200 / 403</td><td><code>code=-101</code></td></tr>
+  <tr><td>旧 md5 账号登录 → 透明升级 → 改密 → 旧密码失效</td><td>全通过</td><td><code>pwd</code> 变为 PBKDF2 哈希</td></tr>
+  <tr><td>H-1 注册即登录 session 轮换</td><td>轮换</td><td><code>chnv39ew → gvkl5c8l</code></td></tr>
+  <tr><td>主链路：加购 → 下单 → 收银台 → 回调 → 发货 → 收货</td><td>302/200/302</td><td>订单 status 2→3→4</td></tr>
+  <tr><td>N-07 已支付收银台</td><td>403</td><td>提示「已支付」</td></tr>
+  <tr><td>H-3 后台登录 session 轮换（固定会话模拟）</td><td>轮换</td><td>旧 session 无 <code>admin_id</code></td></tr>
+  <tr><td>H-3 API 商品详情 XSS</td><td>已清洗</td><td>无 <code>alert/onerror</code></td></tr>
+  <tr><td><strong>H-3 默认首页站点公告 XSS</strong></td><td><span class="badge f">未清洗</span></td><td>页面出现 <code>onclick="alert(1)"</code> 与 <code>&lt;script&gt;alert(2)</code></td></tr>
+  <tr><td>H-3 自定义页面 XSS + H-4 计数</td><td>已清洗 / 0→1</td><td>匿名 0，登录 1</td></tr>
+  <tr><td>H-2 Redis 缺包启动失败</td><td>exit=1</td><td><code>ImproperlyConfigured</code> + 安装指引</td></tr>
+  <tr><td>H-5 依赖版本</td><td>一致</td><td>5 项均与锁定版本相同</td></tr>
+</table>
+
+<h2>七、回归范围</h2>
+<ul>
+  <li>基础链路 198 条：注册登录、商品浏览、购物车、下单与预占库存、支付回调（伪造/幂等/线下）、后台管理与发货、用户中心、安全与权限。</li>
+  <li>历轮专项 131 条：R-1 超时关单、R-2 微信验签、R-3 CSRF 403、R-4/N-06 int 容错、R-5 限速 IP、R-6 短信、R-7 支付页归属、R-8/N-05/O-10 退款渠道、N-01 API Token、N-02 线下发货开关、N-03 渠道不回退、N-04 邮件、N-07 收银台状态、O-03 dry-run、O-06 二维码降级、D-05 依赖。</li>
+  <li>上轮硬化 56 条：口令透明升级与改密、匿名不写库、登录轮换、富文本清洗、依赖锁定。</li>
+</ul>
+
+<h2>八、行为变更（最终语义）</h2>
+<table>
+  <tr><th style="width:250px">行为</th><th>说明</th></tr>
+  <tr><td>注册即登录</td><td>同样调用 <code>cycle_key()</code>，旧 session 失效</td></tr>
+  <tr><td>Redis 配置</td><td>设置 <code>SHOPXO_REDIS_URL</code> 但缺 <code>redis</code> 包时<strong>启动即失败</strong>（不再等到请求期 500）</td></tr>
+  <tr><td>富文本输出</td><td>商品详情（页面与 API 共用服务层清洗）、DIY html/notice、自定义页、页脚版权均走 bleach 白名单</td></tr>
+  <tr><td>访问统计</td><td>商品、文章、自定义页的访问量均仅对登录用户累加</td></tr>
+</table>
+
+<h2>九、本轮新发现</h2>
+
+<div class="box bad">
+<h3><span class="badge f">D-06（P2）</span>默认首页「站点公告」未做富文本清洗，存在存储型 XSS</h3>
+<p><strong>现象</strong>：后台配置 <code>common_shop_notice</code> 为 <code>&lt;p onclick="alert(1)"&gt;ok&lt;/p&gt;&lt;script&gt;alert(2)&lt;/script&gt;</code> 后，<strong>默认首页</strong>（未启用 DIY 装修时）原样输出该内容，匿名访客即触发脚本。</p>
+<p><strong>根因</strong>：<code>apps/core/context_processors.py</code> 已对 <code>site.notice</code> 做 <code>richtext.clean()</code>，但 <code>apps/core/views.py:56</code> 的 <code>home()</code> 在渲染 <code>index.html</code> 时又单独传入<strong>未清洗</strong>的 <code>"notice": config_service.get("common_shop_notice", "")</code>，而 <code>templates/index.html:5</code> 使用 <code>{{ notice|safe }}</code> 输出，覆盖了已清洗的上下文。</p>
+<p><strong>复现步骤</strong>：<br>
+1) 后台「站点设置」把站点公告设为上述载荷（或直接写 <code>Config.only_tag=common_shop_notice</code>）；<br>
+2) 前台访问 <code>/</code>（未启用 DIY 装修）；<br>
+3) 页面源码中出现 <code>onclick="alert(1)"</code> 与 <code>&lt;script&gt;alert(2)&lt;/script&gt;</code>。</p>
+<p><strong>影响</strong>：拥有后台配置权限者可在前台注入脚本，影响全部访客（存储型 XSS）；匿名与登录用户均受影响。</p>
+<p><strong>建议修复</strong>：<code>home()</code> 里改为 <code>richtext_service.clean(config_service.get("common_shop_notice", ""))</code>，或直接删除该键、统一使用 context processor 的 <code>site.notice</code>；同时在 <code>tools/smoke_test.py</code> 的「1.2 富文本清洗」分组补默认首页公告断言（当前冒烟未覆盖该入口，故 299 项全过）。</p>
+<p class="muted">验证说明：E2E 第 28 组与 HTTP 复验各 1 条断言失败，均为该项；测试结束后已将 <code>common_shop_notice</code> 配置项清理回空值。</p>
+</div>
+
+<h2>十、遗留风险与限制</h2>
+<ul>
+  <li>支付宝 / 微信真实下单与验签仍以本地 RSA 密钥自测，未接真实商户号与公网回调。</li>
+  <li>未做多进程并发压测；防超卖结论基于条件更新（<code>inventory__gte</code>）与顺序场景。</li>
+  <li><code>runserver --noreload</code> 在 <code>DEBUG=0</code> 下不托管静态资源，生产按 README 使用 Nginx + <code>collectstatic</code>。</li>
+  <li>超时关单依赖外部调度（cron / systemd timer），README 已给示例。</li>
+  <li>升级到 PBKDF2 前必须先执行迁移（<code>pwd</code>/<code>login_pwd</code> 扩到 128），否则 MySQL 严格模式会截断。</li>
+</ul>
+
+<h2>十一、复验命令</h2>
+<pre><code>cd /workspace/shopxo-p2vfrbx6
+pip install -r requirements.txt
+export SHOPXO_SECRET_KEY='&lt;任意测试密钥&gt;' SHOPXO_ALLOWED_HOSTS='*'
+python manage.py migrate &amp;&amp; python manage.py check
+python tools/smoke_test.py                        # 期望：299 通过 / 0 失败
+SHOPXO_DEBUG=0 python qa/e2e_test.py              # 期望：408 项，当前 407 通过 / 1 失败（D-06）
+SHOPXO_DEBUG=0 python manage.py runserver 0.0.0.0:8000 --noreload
+</code></pre>
+
+<footer>
+  ShopXO Django 重构版 · 最终复验报告 · 基于 343662413 · 仅验证，未推送、未提交 · 生成于 2026-12-31
+</footer>
+</div>
+</body>
+</html>
