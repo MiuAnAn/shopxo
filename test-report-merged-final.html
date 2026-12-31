@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShopXO Django 重构版 合并前最终复验报告（e2743e209）</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --card:#fff; --ink:#1b1f24; --muted:#5b6572; --line:#e3e7ec;
+    --pass:#12805c; --passbg:#e6f5ef; --fail:#b3261e; --failbg:#fdecea;
+    --warn:#8a5a00; --warnbg:#fff4dc; --info:#1d4ed8; --infobg:#e8efff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:15px/1.75 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif}
+  .wrap{max-width:1100px;margin:0 auto;padding:40px 24px 80px}
+  header{background:linear-gradient(135deg,#0d3b2e,#146b4f);color:#fff;border-radius:14px;padding:32px 34px}
+  header h1{margin:0 0 6px;font-size:26px;letter-spacing:.3px}
+  header .sub{color:#cbe6da;font-size:14px}
+  header .meta{margin-top:18px;display:flex;flex-wrap:wrap;gap:10px}
+  header .meta span{background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.18);
+    padding:4px 10px;border-radius:999px;font-size:12.5px;color:#e8f4ee}
+  h2{margin:38px 0 14px;font-size:19px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  h3{margin:22px 0 8px;font-size:16px}
+  p{margin:8px 0}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 24px;margin:14px 0}
+  table{width:100%;border-collapse:collapse;font-size:14px;background:#fff;border-radius:10px;overflow:hidden}
+  th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  th{background:#f0f2f5;font-weight:600;font-size:13.5px;color:#39424d}
+  tr:last-child td{border-bottom:none}
+  td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .badge{display:inline-block;padding:1px 8px;border-radius:6px;font-size:12px;font-weight:600;white-space:nowrap}
+  .p{background:var(--passbg);color:var(--pass)} .f{background:var(--failbg);color:var(--fail)}
+  .w{background:var(--warnbg);color:var(--warn)} .i{background:var(--infobg);color:var(--info)}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));gap:12px;margin:18px 0}
+  .kpi{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+  .kpi .v{font-size:25px;font-weight:700;line-height:1.2}
+  .kpi .l{font-size:12.5px;color:var(--muted);margin-top:2px}
+  .kpi.ok .v{color:var(--pass)} .kpi.tot .v{color:#1f2937} .kpi.inf .v{color:var(--info)}
+  pre{background:#0f172a;color:#e2e8f0;padding:14px 16px;border-radius:10px;overflow:auto;
+    font:12.8px/1.65 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin:10px 0}
+  code{background:#eef1f5;padding:1px 5px;border-radius:4px;font:12.8px ui-monospace,Menlo,Consolas,monospace}
+  pre code{background:none;padding:0;color:inherit}
+  ul,ol{margin:8px 0 8px 22px;padding:0} li{margin:5px 0}
+  .muted{color:var(--muted);font-size:13.5px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:760px){.grid2{grid-template-columns:1fr}}
+  .box{border-left:4px solid var(--pass);background:#fff;border:1px solid var(--line);border-left-width:4px;
+    border-radius:10px;padding:16px 20px;margin:14px 0}
+  .box.warn{border-left-color:#d97706}
+  .box h3{margin-top:0;font-size:16px}
+  footer{margin-top:44px;color:var(--muted);font-size:12.5px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>ShopXO Django 重构版 · 合并前最终复验报告</h1>
+  <div class="sub">共享 bundle <code>/home/trae/shopxo/django-refactor.bundle</code> · HEAD <strong>e2743e209</strong>（在 343662413 之后 2 个提交：J-1 公告/关闭原因清洗、J-4 Redis 连通性自检、J-5 文档）· 仅验证，未推送、未提交</div>
+  <div class="meta">
+    <span>Python 3.13.5</span><span>Django 6.1.4</span><span>bleach 6.3.0</span>
+    <span>redis 8.1.0（自检用）</span><span>DEBUG=0 生产模式</span><span>执行日期 2026-12-31</span>
+  </div>
+</header>
+
+<h2>一、结论摘要</h2>
+<div class="kpis">
+  <div class="kpi tot"><div class="v">423</div><div class="l">独立 E2E 用例（29 组，上轮 408）</div></div>
+  <div class="kpi ok"><div class="v">423 / 423</div><div class="l">全部通过</div></div>
+  <div class="kpi ok"><div class="v">302</div><div class="l">自带冒烟测试通过（0 失败）</div></div>
+  <div class="kpi ok"><div class="v">49 / 49</div><div class="l">真实进程 HTTP 复验通过</div></div>
+  <div class="kpi ok"><div class="v">3 / 3</div><div class="l">指定重点项全部通过</div></div>
+  <div class="kpi ok"><div class="v">0</div><div class="l">新增缺陷 / 待办</div></div>
+</div>
+
+<div class="box">
+<h3>最终结论：上一轮 D-06 已闭环，本轮 2 个提交无回归，可合并</h3>
+<ul>
+  <li><strong>J-1 首页公告注入已剥离</strong>：<code>apps/core/views.py</code> 默认首页 <code>notice</code> 改为 <code>richtext.clean()</code>，上一轮 D-06（默认首页公告存储型 XSS）<strong>已修复</strong>；实测注入 <code>&lt;p onclick=…&gt;&lt;script&gt;alert(2)&lt;/script&gt;&lt;img onerror=…&gt;</code> 后页面仅保留安全文本。</li>
+  <li><strong>J-1 站点关闭页注入已剥离</strong>：新增 <code>richtext.clean_basic()</code>（仅允许 <code>p/br/strong/b/em/i</code>、无任何属性与链接），中间件关闭拦截与 <code>/closed/</code> 视图统一调用。实测关闭站点后前台返回 <strong>503</strong>，脚本、事件属性、<code>javascript:</code> 链接与 <code>&lt;img&gt;</code> 全部剥离，原因文字保留，后台登录入口仍可访问。</li>
+  <li><strong>J-4 Redis 连通性自检</strong>：配置 <code>SHOPXO_REDIS_URL</code> 后，启动阶段除校验 <code>redis</code> 包外还执行 <code>ping()</code>；地址不可达时 <code>manage.py check</code> 立即失败并抛 <code>ImproperlyConfigured</code>：<code>SHOPXO_REDIS_URL 无法连接（redis://127.0.0.1:6399/0）… Error 111 Connection refused</code>。</li>
+  <li><strong>J-5 文档</strong>：README 补充 Redis 连通性自检说明、Nginx <code>http2 on;</code> 需 ≥1.25.1 及旧版本写法。</li>
+  <li><strong>全部既有回归项通过</strong>：R-1~R-8、N-01~N-08、O-02~O-10、D-05、H-1~H-6 以及更早的 D-01/D-02/D-03、R-01/R-02 断言全部保留并全绿。</li>
+</ul>
+</div>
+
+<h2>二、本轮变更（343662413 → e2743e209，2 个提交）</h2>
+<table>
+  <tr><th style="width:104px">提交</th><th>要点</th><th style="width:230px">主要文件</th></tr>
+  <tr><td><code>f2a93df38b</code></td><td>J-1 首页公告与站点关闭原因统一清洗（新增 <code>clean_basic</code>）；J-4 Redis 启动连通性 <code>ping()</code> 自检</td><td><code>apps/core/views.py</code><br><code>apps/core/middleware.py</code><br><code>services/richtext.py</code><br><code>shopxo/settings.py</code></td></tr>
+  <tr><td><code>e2743e2090</code></td><td>J-5 README：Nginx <code>http2</code> 指令版本说明、Redis 启动自检说明</td><td><code>README.md</code></td></tr>
+</table>
+
+<h2>三、环境与初始化</h2>
+<table>
+  <tr><th style="width:170px">项目</th><th>内容</th></tr>
+  <tr><td>分支 / 提交</td><td>本地 <code>test/django-refactor-v8</code> = <code>e2743e209</code>；仅 <code>qa/</code> 为未跟踪测试文件，<strong>无提交、无推送</strong></td></tr>
+  <tr><td>依赖</td><td>锁定版本：Django 6.1.4 / cryptography 49.0.0 / bleach 6.3.0 / qrcode 8.2 / Pillow 13.0.0；为验证 J-4 额外安装可选依赖 <code>redis 8.1.0</code>（README 已说明使用 Redis 时安装）</td></tr>
+  <tr><td>数据库</td><td><code>migrate</code> 无待应用迁移；<code>check</code> 0 error（2 条 <code>shopxo.W001</code> 渠道未配置告警，预期）</td></tr>
+  <tr><td>运行模式</td><td>E2E 与 HTTP 使用 <code>SHOPXO_DEBUG=0</code>；冒烟脚本按约定 <code>SHOPXO_DEBUG=1</code></td></tr>
+</table>
+
+<h3>执行命令</h3>
+<pre><code>git fetch /home/trae/shopxo/django-refactor.bundle refs/heads/django-refactor   # e2743e209
+git checkout -b test/django-refactor-v8 e2743e209
+pip install -r requirements.txt && pip install redis      # redis 仅用于 J-4 自检验证
+export SHOPXO_SECRET_KEY=&lt;测试密钥&gt; SHOPXO_ALLOWED_HOSTS='*' SHOPXO_DEBUG=0
+python manage.py check &amp;&amp; python manage.py migrate
+python tools/smoke_test.py            # 302 项，全通过
+python qa/e2e_test.py                 # 423 项，全通过
+python manage.py runserver 0.0.0.0:8000 --noreload   # 真实 HTTP 49 项，全通过
+</code></pre>
+
+<h2>四、结果统计</h2>
+<h3>独立 E2E 套件（qa/e2e_test.py，423 项 / 29 组）</h3>
+<table>
+  <tr><th>分组</th><th style="width:70px">用例</th><th style="width:70px">失败</th><th>说明</th></tr>
+  <tr><td>1~9 基础链路</td><td class="num">203</td><td class="num">0</td><td>环境与数据、注册登录、商品浏览、购物车、下单、支付回调、后台发货、用户中心、安全权限</td></tr>
+  <tr><td>10~22 历轮专项</td><td class="num">124</td><td class="num">0</td><td>R-1~R-8、N-01~N-06、N-07 收银台、O-03/O-06/O-07/O-08/O-10、D-05</td></tr>
+  <tr><td>23~27 上轮硬化</td><td class="num">56</td><td class="num">0</td><td>H-1 口令升级、H-2 匿名不写库、H-3 会话轮换、H-4 富文本、H-5 依赖锁定</td></tr>
+  <tr><td>28 <span class="badge i">H-1~H-6</span> 注册会话/Redis/XSS/自定义页/文档</td><td class="num">24</td><td class="num">0</td><td>含 D-06 修复后的「默认首页公告已清洗」断言</td></tr>
+  <tr><td>29 <span class="badge w">J-1/J-4/J-5</span> 关闭页清洗/Redis连通性/文档</td><td class="num">16</td><td class="num">0</td><td>clean_basic 规则、关闭页实渲染、Redis 不可达、文档</td></tr>
+  <tr><th>合计</th><th class="num">423</th><th class="num">0</th><th>退出码 0</th></tr>
+</table>
+
+<h3>自带冒烟测试（tools/smoke_test.py，31 组）</h3>
+<table>
+  <tr><th>指标</th><th style="width:110px">上轮</th><th style="width:110px">本轮</th><th>说明</th></tr>
+  <tr><td>断言通过</td><td class="num">299</td><td class="num">302</td><td>新增公告/关闭原因清洗、Redis 连通性相关断言</td></tr>
+  <tr><td>断言失败</td><td class="num">0</td><td class="num">0</td><td>「全部检查通过 ✅」</td></tr>
+</table>
+
+<h2>五、指定重点项逐条复验</h2>
+
+<h3><span class="badge p">J-1 通过</span> 首页公告与站点关闭页注入被剥离</h3>
+<table>
+  <tr><th style="width:230px">入口</th><th style="width:96px">结果</th><th>证据</th></tr>
+  <tr><td>默认首页站点公告 <code>common_shop_notice</code></td><td><span class="badge p">已清洗</span></td><td>注入 <code>onclick/script/onerror</code> 后页面仅剩 <code>&lt;p&gt;ok&lt;/p&gt;</code>；E2E 与 HTTP 双双通过（上轮 D-06 已闭环）</td></tr>
+  <tr><td>站点关闭原因 <code>home_site_close_reason</code>（中间件 503）</td><td><span class="badge p">已清洗</span></td><td>关闭站点后前台 503，脚本/事件属性/<code>javascript:</code>/<code>&lt;img&gt;</code> 全部剥离，文字「升级中」保留</td></tr>
+  <tr><td>关闭原因 <code>/closed/</code> 视图</td><td><span class="badge p">已清洗</span></td><td>与中间件共用 <code>clean_basic()</code></td></tr>
+  <tr><td><code>clean_basic()</code> 规则</td><td><span class="badge p">正确</span></td><td>仅保留 <code>p/br/strong/b/em/i</code>，无属性、无链接、无图片；空值/None 安全返回空串</td></tr>
+  <tr><td>关闭状态下的可用性</td><td><span class="badge p">正常</span></td><td>后台 <code>/admin/login/</code> 仍返回 200，避免误锁运营入口</td></tr>
+</table>
+
+<h3><span class="badge p">J-4 通过</span> Redis 地址不可达时启动报错</h3>
+<ul>
+  <li>已安装 <code>redis</code> 包，设置 <code>SHOPXO_REDIS_URL=redis://127.0.0.1:6399/0</code>（无服务监听）执行 <code>manage.py check</code>：</li>
+</ul>
+<pre><code>django.core.exceptions.ImproperlyConfigured: SHOPXO_REDIS_URL 无法连接
+（redis://127.0.0.1:6399/0）：请确认 Redis 服务已启动、地址与密码正确，
+或移除该环境变量使用本地内存缓存（Error 111 connecting to 127.0.0.1:6399. Connection refused.）</code></pre>
+<ul>
+  <li>退出码 1，报错包含「无法连接」与具体地址，属配置问题（<code>ImproperlyConfigured</code>），不再等到登录请求才 500。</li>
+  <li>缺 <code>redis</code> 包路径（上轮已验证）仍为 <code>pip install redis</code> 提示；两条路径互不干扰。</li>
+</ul>
+
+<h3><span class="badge p">J-5 通过</span> 文档</h3>
+<ul>
+  <li>README 明确「安装后若地址/密码错误或 Redis 未启动，启动时 <code>ping()</code> 也会立即失败」。</li>
+  <li>README 注明 <code>http2 on;</code> 需 <strong>Nginx ≥ 1.25.1</strong>，旧版本应合并为 <code>listen 443 ssl http2;</code>。</li>
+</ul>
+
+<h2>六、真实 HTTP 复验（DEBUG=0，49 项）</h2>
+<table>
+  <tr><th style="width:300px">步骤</th><th style="width:92px">结果</th><th>证据</th></tr>
+  <tr><td>首页 / 商品详情 / 匿名浏览不写库</td><td>200 / 不写库</td><td><code>access_count</code> 不变</td></tr>
+  <tr><td>N-01 / R-3（CSRF Token、无 token 403）</td><td>200 / 403</td><td><code>code=-101</code></td></tr>
+  <tr><td>旧 md5 登录 → 透明升级 → 改密 → 旧密码失效</td><td>全通过</td><td><code>pwd</code> 为 PBKDF2 哈希</td></tr>
+  <tr><td>注册即登录 session 轮换</td><td>轮换</td><td><code>a6l7cbib → rcnevcpi</code></td></tr>
+  <tr><td>主链路：加购 → 下单 → 收银台 → 回调 → 发货 → 收货</td><td>302/200/302</td><td>订单 status 2→3→4</td></tr>
+  <tr><td>N-07 已支付收银台</td><td>403</td><td>提示「已支付」</td></tr>
+  <tr><td>后台登录 session 轮换（固定会话模拟）</td><td>轮换</td><td>旧 session 无 <code>admin_id</code></td></tr>
+  <tr><td>API 商品详情 XSS / 自定义页 XSS</td><td>已清洗</td><td>无 <code>alert/onerror</code></td></tr>
+  <tr><td><strong>默认首页站点公告 XSS（D-06 复验）</strong></td><td><span class="badge p">已清洗</span></td><td>页面无 <code>alert(1)/alert(2)/onerror</code></td></tr>
+  <tr><td>自定义页计数</td><td>0 → 1</td><td>匿名 0，登录 1</td></tr>
+  <tr><td><strong>站点关闭页（J-1）</strong></td><td>503</td><td>脚本/事件/链接剥离，文字保留，后台登录 200</td></tr>
+  <tr><td><strong>Redis 不可达（J-4）</strong></td><td>exit=1</td><td>「无法连接 … Error 111 Connection refused」</td></tr>
+  <tr><td>依赖版本</td><td>一致</td><td>5 项均与锁定版本相同</td></tr>
+</table>
+
+<h2>七、回归范围（全部通过）</h2>
+<div class="grid2">
+  <div class="card">
+    <h3>功能与业务</h3>
+    <ul>
+      <li>注册登录、商品浏览、购物车、结算下单、预占库存、取消回滚、0 元单。</li>
+      <li>支付回调（伪造/幂等/关闭态/线下）、收银台状态拦截、退款渠道判定。</li>
+      <li>后台管理与发货、线下收款开关、用户中心、地址与收藏。</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>安全与硬化</h3>
+    <ul>
+      <li>R-3 CSRF 403、R-5 限速 IP、R-6 短信脱敏、R-7 支付页归属、R-2 回调查验签。</li>
+      <li>H-1 口令升级与改密、H-2 匿名不写库、H-3 会话轮换、H-4 富文本、H-5 依赖锁定、H-6 文档。</li>
+      <li>O-02 启动自检、O-03 dry-run、O-06 二维码降级、O-10 无日志退款、D-05 Pillow、D-06 首页公告（本轮修复）。</li>
+    </ul>
+  </div>
+</div>
+
+<h2>八、合并前检查清单</h2>
+<table>
+  <tr><th style="width:250px">项目</th><th style="width:96px">状态</th><th>说明</th></tr>
+  <tr><td>三套测试全绿</td><td><span class="badge p">通过</span></td><td>E2E 423/423、冒烟 302/302、HTTP 49/49</td></tr>
+  <tr><td>历史缺陷闭环</td><td><span class="badge p">通过</span></td><td>D-01/D-02/D-03、D-05、D-06、R-01/R-02 均已修复并保留回归断言</td></tr>
+  <tr><td>迁移前置</td><td><span class="badge w">注意</span></td><td>生产升级前先执行 <code>migrate</code>（含口令字段 32→128 的扩容）</td></tr>
+  <tr><td>可选依赖</td><td><span class="badge w">注意</span></td><td>使用 Redis 需 <code>pip install redis</code> 并确保可连通；未配置则走本地内存缓存</td></tr>
+  <tr><td>定时任务</td><td><span class="badge w">注意</span></td><td>超时关单需 cron / systemd timer 驱动（README 有示例）</td></tr>
+</table>
+
+<h2>九、遗留风险与限制</h2>
+<ul>
+  <li>支付宝 / 微信真实下单与验签仍以本地 RSA 密钥自测，未接真实商户号与公网回调。</li>
+  <li>未做多进程并发压测；防超卖结论基于条件更新（<code>inventory__gte</code>）与顺序场景验证。</li>
+  <li><code>runserver --noreload</code> 在 <code>DEBUG=0</code> 下不托管静态资源，生产按 README 使用 Nginx + <code>collectstatic</code>。</li>
+  <li>Redis 自检仅验证「不可达即失败」与「缺包即失败」两条失败路径；未接入真实 Redis 实例做缓存读写回归。</li>
+  <li>测试数据写入本地 <code>db.sqlite3</code>（测试用户/订单，测试商品以 <code>ZZQA</code> 前缀标记并软删除），不影响源码与线上数据。</li>
+</ul>
+
+<h2>十、复验命令</h2>
+<pre><code>cd /workspace/shopxo-p2vfrbx6
+pip install -r requirements.txt
+export SHOPXO_SECRET_KEY='&lt;任意测试密钥&gt;' SHOPXO_ALLOWED_HOSTS='*'
+python manage.py migrate &amp;&amp; python manage.py check
+python tools/smoke_test.py                        # 期望：302 通过 / 0 失败
+SHOPXO_DEBUG=0 python qa/e2e_test.py              # 期望：423 通过 / 0 失败
+SHOPXO_DEBUG=0 python manage.py runserver 0.0.0.0:8000 --noreload
+# J-4 快速验证（另开终端）
+SHOPXO_REDIS_URL=redis://127.0.0.1:6399/0 python manage.py check   # 期望退码 1 并提示无法连接
+</code></pre>
+
+<footer>
+  ShopXO Django 重构版 · 合并前最终复验报告 · 基于 e2743e209 · 仅验证，未推送、未提交 · 生成于 2026-12-31
+</footer>
+</div>
+</body>
+</html>
